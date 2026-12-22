@@ -10,3 +10,5 @@
 5. **配额视觉一致性**：`usageValue: 'remaining'` 时进度条也应填充剩余比例（满格=额度满），避免“空条却写 100%”的视觉矛盾；颜色仍按已用比例严重度着色。
 6. **工具调用时序纪律**：修改文件的 Edit 与依赖该文件新内容的 Bash 验证绝不能放在同一工具批次并行执行，否则 Bash 会读到旧文件或半更新文件。对测试文件追加新用例时用精确 Edit 保留原有尾部闭合，避免重复 `finally` 残片。
 7. **凭据安全**：`config.toml` 和 OAuth 凭据文件永远不要授权给笼内逻辑读取；由 collector 在外层解析并只传脱敏模型/provider 字段，且配额 Bearer token 只发往 `api.kimi.com` / `api.kimi.ai` 官方域名。
+8. **Node 版本差异与 CI 冒烟**：`--permission-audit` 在 Node 24 才提供，Node 22 会报 `bad option`（exit 9）；诊断/测试使用 `node --permission` 作为跨版本基线，审计模式按 Node 主版本 >=24 条件启用。CI Smoke 步骤应带 `KIMI_HUD_DEBUG=1` 或直接输出失败原因，避免静默 exit 1 盲猜。
+9. **发布方式**：Kimi `/plugins install <github-url>` 会优先通过 `releases/latest` 解析最新 release tag 并从 codeload 下载该 tag 的源码 zip（无 release 才回退 HEAD）。正式发布用 tag + `gh release create` 即可，无需自定义打包资产；升级后可用 `/plugins install <url>` 覆盖更新。

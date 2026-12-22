@@ -371,11 +371,14 @@ function cmdDoctor() {
   const probes = createProbes({ stdin, paths, sessionDir: null });
   const initPayload = buildInitPayload({ stdin, paths, sessionDir: null });
 
-  return runCage({ initPayload, grants, probes, wallMs: 3000, audit: true }).then((res) => {
+  const canAudit = Number(process.versions.node.split('.')[0]) >= 24;
+  return runCage({ initPayload, grants, probes, wallMs: 3000, audit: canAudit }).then((res) => {
     const outside = (res.audit || []).filter((entry) => !entry.startsWith('FileSystemRead'));
     lines.push(`Cage render: OK in ${Math.round(res.elapsedMs)}ms`);
     lines.push(`Cage output: ${res.line}`);
-    lines.push(`Permission audit outside-cage ops: ${outside.length ? outside.join(', ') : 'none'}`);
+    lines.push(canAudit
+      ? `Permission audit outside-cage ops: ${outside.length ? outside.join(', ') : 'none'}`
+      : 'Permission audit: skipped on Node <24 (requires --permission-audit); enforcement active via --permission');
     process.stdout.write(`${lines.join('\n')}\n`);
     return lines;
   }, (err) => {

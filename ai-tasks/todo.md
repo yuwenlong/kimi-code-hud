@@ -38,3 +38,5 @@
   - 重启 kimi 后底部行 1 显示 `[K3.2 Flash ◑ high] │ kimi-code-hud git:(main) │ Context ... │ 5h ████████ 100% (...) │ 7d ████████ 100% (...)`；
   - 动态活动中正确显示 `◐ Bash: ...` 命令摘要、`✓` 完成计数、`◐ explore [◑ high]: ... (<1s)` 子代理计时、`▸ ... (0/3)` Todo 进度及完成后的 `✓ explore ... (3s)` 与 `(1/3)` 更新；
   - 配额剩余条满格表示 100% 剩余，视觉直观。
+- GitHub URL 正式安装实测：在本机 kimi TUI 执行 `/plugins install https://github.com/yuwenlong/kimi-code-hud` 成功，自动从 `local-path` 迁移为 `source: "github"`、`originalSource: https://github.com/yuwenlong/kimi-code-hud`，重启后底部状态栏正常渲染。
+- CI 排错与修复：`--permission-audit` 为 Node 24 新增参数，Node 22 报 `bad option`；已改为 Node >=24 才跑权限审计，Node 22 使用 `--permission` 验证渲染与耗时；同时修复无 `config.toml` 环境下 `kimi-code/*` 模型预览配额被隐藏的问题。
