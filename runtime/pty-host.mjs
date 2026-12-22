@@ -4,6 +4,7 @@
 // The inner 2 host footer rows are replaced by our multi-line panel so model/context never duplicate.
 
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -151,7 +152,8 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
   const innerRows = () => Math.max(8, rows - panelRows + 2);
 
   const terminal = new Terminal({ cols: columns, rows: innerRows(), scrollback: 1000, allowProposedApi: true });
-  const childEnv = { ...env, KIMI_HUD_PTY_CHILD: '1', KIMI_HUD_PTY_PID: String(process.pid) };
+  const ptyToken = crypto.randomBytes(16).toString('hex');
+  const childEnv = { ...env, KIMI_HUD_PTY_CHILD: '1', KIMI_HUD_PTY_PID: String(process.pid), KIMI_HUD_PTY_TOKEN: ptyToken };
   const child = pty.spawn(file, args, {
     cwd: process.cwd(),
     env: childEnv,
@@ -179,7 +181,7 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
   let cachedSessionDir = null;
   let sessionCacheAt = 0;
 
-  const payloadFile = path.join(paths.cacheDir, `pty-payload-${child.pid}.json`);
+  const payloadFile = path.join(paths.cacheDir, `pty-payload-${ptyToken}.json`);
 
   function topCount() {
     return Math.max(1, rows - panelRows);
@@ -191,7 +193,7 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
     try {
       let stdinPayload = {};
       try { stdinPayload = JSON.parse(fs.readFileSync(payloadFile, 'utf8')); } catch {}
-      if (Date.now() - sessionCacheAt > 5000 || !cachedSessionDir) {
+      if (Date.now() - sessionCacheAt > 2000 || !cachedSessionDir) {
         cachedSessionDir = stdinPayload.sessionId
           ? collector.findSessionDir(stdinPayload.sessionId, paths)
           : null;
@@ -316,7 +318,12 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
   const onResize = () => resize();
 
   try {
-    try { fs.unlinkSync(payloadFile); } catch {}
+    try {
+      fs.unlinkSync(payloadFile);
+      for (const f of fs.readdirSync(paths.cacheDir)) {
+        if (f.startsWith('pty-payload-')) { const fp = path.join(paths.cacheDir, f); if (Date.now() - fs.statSync(fp).mtimeMs > 300_000) fs.rmSync(fp, { force: true }); }
+      }
+    } catch {}
     await refreshHud();
     const completed = new Promise((resolve) => {
       child.onExit(({ exitCode, signal }) => {

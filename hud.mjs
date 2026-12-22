@@ -267,7 +267,7 @@ export async function renderStatusline() {
     if (payload && typeof payload === 'object') {
       try {
         fs.mkdirSync(paths.cacheDir, { recursive: true });
-        const target = path.join(paths.cacheDir, `pty-payload-${process.ppid}.json`);
+        const target = path.join(paths.cacheDir, `pty-payload-${process.env.KIMI_HUD_PTY_TOKEN || process.ppid}.json`);
         const tmp = `${target}.${process.pid}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
         fs.renameSync(tmp, target);

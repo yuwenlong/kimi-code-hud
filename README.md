@@ -38,6 +38,7 @@ Kimi Code's native `status_line` only supports a single custom line. To show a r
 
 - **No install scripts or native builds**: `node-pty` prebuilt binaries and `@xterm/headless` are bundled with the plugin.
 - **Typing `kimi` enters multi-line mode**: the `SessionStart` hook idempotently installs a marked `kimi` shell wrapper function into `~/.bashrc` / `~/.zshrc` (or PowerShell profile). Open a new terminal or source your rc, then run `kimi`.
+- **Windows PowerShell note**: if execution policy is `Restricted`, `.ps1` profiles are blocked by Windows; run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once for your user account so the wrapper function can load.
 - **Non-interactive passthrough**: piped commands, `kimi -p`, `kimi doctor`, etc. are passed straight through to real `kimi`.
 - **Bypass**: `KIMI_HUD_BYPASS=1 kimi` or `command kimi`.
 - Manage wrapper: `node <pluginRoot>/bin/launch.mjs shell-install` / `shell-uninstall`.

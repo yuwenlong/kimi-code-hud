@@ -38,6 +38,7 @@ Kimi Code 原生 `status_line` 物理上只支持单行。为在输入框下方�
 
 - **无需安装脚本**：`node-pty` 官方预编译二进制与 `@xterm/headless` 已随插件打包，跨 Linux/macOS/Windows 解压即用。
 - **敲 `kimi` 自动进入**：插件 `SessionStart` 钩子会自动在 shell 配置（`~/.bashrc` / `~/.zshrc` 或 Windows PowerShell profile）中写入带标记的 `kimi` 包装函数。新开终端（或 `source ~/.bashrc`）后直接敲 `kimi` 即进入多行模式。
+- **Windows PowerShell 脚本策略提示**：若 Windows PowerShell 默认执行策略为 `Restricted`，profile 脚本会被系统拦截导致敲 `kimi` 无法进入包装函数；需在当前用户下执行一次 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`（仅当前用户生效，本地脚本可直接运行、下载脚本仍需签名）。
 - **无感透传非交互场景**：管道、`kimi -p` / `--prompt`、`kimi doctor`、`kimi login` 等非交互调用自动透传给原生 `kimi`。
 - **临时用回原生界面**：`KIMI_HUD_BYPASS=1 kimi` 或 `command kimi`。
 - **管理 shell 包装函数**：
