@@ -32,6 +32,19 @@
 [K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ 7d: 2% (5d 9h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
 ```
 
+## 多行 HUD 模式（默认）
+
+Kimi Code 原生 `status_line` 物理上只支持单行。为在输入框下方展示真正的多行 HUD（模型与分支、上下文与 5h/7d 配额、内存 RAM、工具活动、子代理计时、待办进度、环境计数等），`kimi-code-hud` 提供 **多行终端包装器**：
+
+- **无需安装脚本**：`node-pty` 官方预编译二进制与 `@xterm/headless` 已随插件打包，跨 Linux/macOS/Windows 解压即用。
+- **敲 `kimi` 自动进入**：插件 `SessionStart` 钩子会自动在 shell 配置（`~/.bashrc` / `~/.zshrc` 或 Windows PowerShell profile）中写入带标记的 `kimi` 包装函数。新开终端（或 `source ~/.bashrc`）后直接敲 `kimi` 即进入多行模式。
+- **无感透传非交互场景**：管道、`kimi -p` / `--prompt`、`kimi doctor`、`kimi login` 等非交互调用自动透传给原生 `kimi`。
+- **临时用回原生界面**：`KIMI_HUD_BYPASS=1 kimi` 或 `command kimi`。
+- **管理 shell 包装函数**：
+  - 手动安装/修复：`node <插件路径>/bin/launch.mjs shell-install`
+    - 卸载并恢复原样：`node <插件路径>/bin/launch.mjs shell-uninstall`
+- 原生单行 `status_line` 仍然保留：当不使用 shell 包装直接运行原生 `kimi` 时，底部第一行仍会显示单行 HUD（也可通过配置关闭）。
+
 ## 要求与安装
 
 - **Node.js `>= 22.18.0`** 在 `PATH` 上（原生类型剥离与 `node --permission`，零 npm 运行时依赖、无构建步骤）。

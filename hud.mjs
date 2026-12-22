@@ -260,6 +260,21 @@ function cleanupStatusLineIfDisabled(paths) {
 
 export async function renderStatusline() {
   const paths = resolvePaths();
+  if (process.env.KIMI_HUD_PTY_CHILD === '1') {
+    // Inside the multi-line PTY wrapper: hand our snapshot to the outer host via cache and exit fast.
+    const payload = await readStdin(process.stdin, 40);
+    if (payload && typeof payload === 'object') {
+      try {
+        fs.mkdirSync(paths.cacheDir, { recursive: true });
+        const target = path.join(paths.cacheDir, `pty-payload-${process.ppid}.json`);
+        const tmp = `${target}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
+        fs.renameSync(tmp, target);
+      } catch {}
+    }
+    process.stdout.write('kimi-code-hud multi-line active\n');
+    process.exit(0);
+  }
   if (process.env.KIMI_HUD_DISABLE === '1' || isHudDisabled(paths)) process.exit(1);
   if (!checkPluginEnabled(paths, ROOT)) {
     cleanupStatusLineIfDisabled(paths);

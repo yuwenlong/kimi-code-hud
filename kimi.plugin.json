@@ -1,6 +1,6 @@
 {
   "name": "kimi-code-hud",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Real-time statusline HUD for Kimi Code CLI: provider quotas, context usage, Git status, and tool/subagent activity inside a Node.js permission cage.",
   "keywords": [
     "kimi-code",

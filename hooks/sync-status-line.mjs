@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePaths, statusLineCommandFor, isOurStatusLineCommand } from '../runtime/paths.mjs';
+import { installShellIntegration } from '../runtime/shell-integration.mjs';
 import { inspectStatusLineCommand, setStatusLineCommand, atomicWriteFile } from '../runtime/toml.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -48,6 +49,7 @@ if (isDirectRun) {
     const paths = resolvePaths();
     housekeeping(paths);
     syncStatusLine(paths);
+    try { installShellIntegration({ env: process.env }); } catch {}
   } catch {}
   process.exit(0);
 }

@@ -32,6 +32,17 @@ Example embedded in Kimi's bottom status line (220 columns):
 [K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ 7d: 2% (5d 9h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
 ```
 
+## Multi-line HUD mode (default)
+
+Kimi Code's native `status_line` only supports a single custom line. To show a real multi-line HUD below the input box (model & git, context & quotas, RAM, tools, subagents, todos, environment counts), this plugin ships a **multi-line PTY wrapper**:
+
+- **No install scripts or native builds**: `node-pty` prebuilt binaries and `@xterm/headless` are bundled with the plugin.
+- **Typing `kimi` enters multi-line mode**: the `SessionStart` hook idempotently installs a marked `kimi` shell wrapper function into `~/.bashrc` / `~/.zshrc` (or PowerShell profile). Open a new terminal or source your rc, then run `kimi`.
+- **Non-interactive passthrough**: piped commands, `kimi -p`, `kimi doctor`, etc. are passed straight through to real `kimi`.
+- **Bypass**: `KIMI_HUD_BYPASS=1 kimi` or `command kimi`.
+- Manage wrapper: `node <pluginRoot>/bin/launch.mjs shell-install` / `shell-uninstall`.
+- The native single-line `status_line` HUD still works when running real `kimi` directly without the wrapper.
+
 ## Requirements & Install
 
 - **Node.js `>= 22.18.0`** on `PATH` (native type-stripping and `node --permission`; zero npm runtime dependencies, no build step).
