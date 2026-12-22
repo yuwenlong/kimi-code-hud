@@ -370,7 +370,6 @@ function cmdDoctor() {
   const grants = computeCageGrants(paths, null);
   const probes = createProbes({ stdin, paths, sessionDir: null });
   const initPayload = buildInitPayload({ stdin, paths, sessionDir: null });
-  initPayload.demoQuota = initPayload.demoQuota || null;
 
   return runCage({ initPayload, grants, probes, wallMs: 3000, audit: true }).then((res) => {
     const outside = (res.audit || []).filter((entry) => !entry.startsWith('FileSystemRead'));
@@ -378,6 +377,11 @@ function cmdDoctor() {
     lines.push(`Cage output: ${res.line}`);
     lines.push(`Permission audit outside-cage ops: ${outside.length ? outside.join(', ') : 'none'}`);
     process.stdout.write(`${lines.join('\n')}\n`);
+    return lines;
+  }, (err) => {
+    lines.push(`Cage render: FAILED — ${err?.message || err}`);
+    process.stdout.write(`${lines.join('\n')}\n`);
+    process.exitCode = 1;
     return lines;
   });
 }
