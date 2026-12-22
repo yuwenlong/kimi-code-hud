@@ -37,7 +37,7 @@ export function runHud(args, { input = '', env = {}, cwd = ROOT, timeoutMs = 100
     encoding: 'utf8',
     cwd,
     timeout: timeoutMs,
-    env: { ...process.env, ...env },
+    env: { KIMI_HUD_DEBUG: '1', ...process.env, ...env },
   });
   return res;
 }
