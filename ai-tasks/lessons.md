@@ -1,0 +1,12 @@
+# kimi-code-hud 经验教训
+
+1. **宿主状态栏协议**：Kimi Code（实测 2.10.2）的 `status_line.command` 只取 stdout 第一行，超时 300ms、1 秒重跑节流；stdin 为 10 字段 JSON（`model, cwd, gitBranch, permissionMode, planMode, contextUsage, contextTokens, maxContextTokens, sessionId, version`）。切勿依赖输出多行或用控制字符伪造换行。
+2. **懒会话与 tui.toml 加载时机**：kimi 启动时 `No session yet`，首次发消息或 `/new` 才创建会话触发 `SessionStart`；`tui.toml` 由 TUI 在进程启动时读取，hook 写入后需重启 kimi 或 `/reload-tui` 才生效，而正常 `/exit` 不会回写覆盖 hook 写入的 `command`。
+3. **PTY 自动化测试 TUI 的两个坑**：
+   - 必须用 `@xterm/headless` 解析屏幕快照；简易自写 ANSI 解析器不支持 DECSTBM 滚动区等命令会导致快照严重失真误判。
+   - 给 TUI 输入长 slash 命令必须用 bracketed paste（`\x1b[200~...\x1b[201~`）一次性粘贴；逐字符快输遇到路径 `/` 触发补全浮层时会吞掉前缀字符。
+   - `/plugins install` 第三方确认框默认选项是 `Exit`，须先 `↓` 选到 `Trust and install` 再回车。
+4. **wire 事件归属**：主工具行计数、运行中工具与 `TodoList` 必须只处理 `agentName === 'main'` 的事件；子代理目录的 `tool.call` 会污染主工具计数并覆盖主会话 Todo 列表（子代理活动应在 agents 段展示）。增量游标只推进到最后一个 `\n` 字节位置以正确处理半行 UTF-8。
+5. **配额视觉一致性**：`usageValue: 'remaining'` 时进度条也应填充剩余比例（满格=额度满），避免“空条却写 100%”的视觉矛盾；颜色仍按已用比例严重度着色。
+6. **工具调用时序纪律**：修改文件的 Edit 与依赖该文件新内容的 Bash 验证绝不能放在同一工具批次并行执行，否则 Bash 会读到旧文件或半更新文件。对测试文件追加新用例时用精确 Edit 保留原有尾部闭合，避免重复 `finally` 残片。
+7. **凭据安全**：`config.toml` 和 OAuth 凭据文件永远不要授权给笼内逻辑读取；由 collector 在外层解析并只传脱敏模型/provider 字段，且配额 Bearer token 只发往 `api.kimi.com` / `api.kimi.ai` 官方域名。

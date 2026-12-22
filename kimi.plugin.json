@@ -1,0 +1,26 @@
+{
+  "name": "kimi-code-hud",
+  "version": "0.1.0",
+  "description": "Real-time statusline HUD for Kimi Code CLI: provider quotas, context usage, Git status, and tool/subagent activity inside a Node.js permission cage.",
+  "keywords": [
+    "kimi-code",
+    "statusline",
+    "hud",
+    "quota",
+    "git"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/yuwenlong/kimi-code-hud",
+  "interface": {
+    "displayName": "Kimi Code HUD",
+    "shortDescription": "Quota, context, Git, tool and subagent HUD status line"
+  },
+  "commands": "./commands/",
+  "hooks": [
+    {
+      "event": "SessionStart",
+      "command": "node ./hooks/sync-status-line.mjs",
+      "timeout": 5
+    }
+  ]
+}
