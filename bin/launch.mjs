@@ -17,11 +17,14 @@ export function findRealKimi(env = process.env) {
     if (!dir) continue;
     for (const ext of exts) {
       const candidate = path.join(dir, `kimi${ext}`);
-      try { if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate; } catch {}
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        if (process.platform !== 'win32') fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {}
     }
   }
-  const fallback = path.join(env.HOME || env.USERPROFILE || '', '.kimi-code', 'bin', process.platform === 'win32' ? 'kimi.exe' : 'kimi');
-  return fallback;
+  return path.join(env.HOME || env.USERPROFILE || '', '.kimi-code', 'bin', process.platform === 'win32' ? 'kimi.exe' : 'kimi');
 }
 
 const NON_INTERACTIVE_CMDS = new Set([

@@ -18,7 +18,8 @@ test('shell integration writes idempotent marked kimi wrapper without recursion'
     const content = fs.readFileSync(bashrc, 'utf8');
     assert.equal(content.split(START_MARK).length - 1, 1, 'only one block after two installs');
     assert.ok(content.includes('export FOO=bar'));
-    assert.ok(content.includes('type -P kimi'));
+    assert.ok(!content.includes('type -P'));
+    assert.ok(content.includes('KIMI_HUD_SHELL_WRAPPER=1 command'));
     assert.ok(content.includes('KIMI_HUD_BYPASS'));
 
     const removed = uninstallShellIntegration({ platform: 'linux', env });

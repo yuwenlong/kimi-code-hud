@@ -24,8 +24,7 @@ export function bashBlock(launcherPath, nodePath = process.execPath) {
     '    command kimi "$@"',
     '    return',
     '  fi',
-    '  local __kch_bin; __kch_bin="$(type -P kimi 2>/dev/null)"',
-    '  KIMI_HUD_KIMI_BIN="$__kch_bin" KIMI_HUD_SHELL_WRAPPER=1 command ' + nq + ' ' + lq + ' launch -- "$@"',
+    '  KIMI_HUD_SHELL_WRAPPER=1 command ' + nq + ' ' + lq + ' launch -- "$@"',
     '}',
     END_MARK,
   ].join('\n');
