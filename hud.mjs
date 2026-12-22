@@ -15,14 +15,14 @@ import { findSessionDir, computeCageGrants, createProbes, buildInitPayload } fro
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OWNER_START = performance.now();
 // Host hard deadline is 300ms from spawn of `sh -c ...`; cap total owner+cage wall time at 275ms.
-const TOTAL_BUDGET_MS = 275;
-export const DEFAULT_WALL_MS = 235;
+const TOTAL_BUDGET_MS = 285;
+export const DEFAULT_WALL_MS = 250;
 const MAX_STDOUT_BYTES = 256 * 1024;
 const MAX_STDIN_BYTES = 1024 * 1024;
 
 export function resolveWallMs(env = process.env) {
   const raw = Number.parseInt(env.KIMI_HUD_TIMEOUT_MS ?? '', 10);
-  const requested = Number.isInteger(raw) && raw > 0 ? Math.min(265, Math.max(60, raw)) : DEFAULT_WALL_MS;
+  const requested = Number.isInteger(raw) && raw > 0 ? Math.min(275, Math.max(60, raw)) : DEFAULT_WALL_MS;
   const remaining = Math.floor(TOTAL_BUDGET_MS - (performance.now() - OWNER_START));
   return Math.max(60, Math.min(requested, remaining));
 }
@@ -263,6 +263,7 @@ export async function renderStatusline() {
   const probes = createProbes({ stdin: effectiveStdin, paths, sessionDir });
   const initPayload = buildInitPayload({ stdin: effectiveStdin, paths, sessionDir });
   if (cols) initPayload.env.COLUMNS = String(cols);
+  initPayload.quotaProbe = await probes.get(['kimi.quota']).then((r) => r['kimi.quota']).catch(() => null);
 
   const result = await runCage({ initPayload, grants, probes, wallMs: resolveWallMs() });
   const clean = terminalFilter(result.line).trimEnd();

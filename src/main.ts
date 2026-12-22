@@ -65,7 +65,11 @@ async function main(): Promise<void> {
 
   let quotaWindows: import('./types.ts').QuotaWindow[] | undefined = init.demoQuotaWindows;
   if (!quotaWindows && config.display.showUsage) {
-    const quotaProbe = init.demoQuota !== undefined ? init.demoQuota : (await ask(['kimi.quota']))['kimi.quota'];
+    const quotaProbe = init.demoQuota !== undefined
+      ? init.demoQuota
+      : init.quotaProbe !== undefined
+        ? init.quotaProbe
+        : (await ask(['kimi.quota']))['kimi.quota'];
     quotaWindows = parseKimiQuota(quotaProbe, now)?.windows;
   }
 
