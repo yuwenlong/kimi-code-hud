@@ -159,6 +159,7 @@ export function scheduleQuotaRefresh(paths) {
   if (!fs.existsSync(paths.quotaRefreshMjs)) return;
   try {
     const child = spawn(process.execPath, [paths.quotaRefreshMjs], {
+      cwd: paths.dataDir,
       stdio: 'ignore',
       detached: true,
       windowsHide: true,

@@ -146,7 +146,8 @@ export function ensureWorker(paths, env = process.env) {
 
   try {
     const child = spawn(process.execPath, workerSpawnArgs(paths), {
-      cwd: ROOT,
+      // Keep CWD outside the plugin directory so Windows never locks the managed folder on upgrades.
+      cwd: paths.dataDir,
       env: workerEnv(env, paths.dataDir),
       detached: true,
       stdio: 'ignore',
