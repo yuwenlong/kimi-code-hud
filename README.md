@@ -9,15 +9,15 @@ English | [简体中文](./README_zh.md)
 
 ## Multi-line panel and embedded status line
 
-Rendering components are built on [claude-hud](https://github.com/jarrodwatts/claude-hud) (MIT license) (`src/render/`, `src/i18n/`, `src/git.ts`, `src/stdin.ts`, `src/usage-pace.ts`, etc., MIT license):
+Rendering is organized into modular multi-line and single-line components (`src/render/`, `src/i18n/`, `src/git.ts`, `src/stdin.ts`, etc.):
 
-- **Original multi-line layout is byte-for-byte the claude-hud renderer output**: `lineLayout: 'expanded' | 'compact'`, `elementOrder`, `mergeGroups`, `wrapToWidth`, original ANSI colors/thresholds, and original i18n strings (`out: 45.3 tok/s`, `Approx RAM`, `✓ All todos complete (5/5)`, or the original `zh-Hans` equivalents).
+- **Multi-line layout**: `lineLayout: 'expanded' | 'compact'`, `elementOrder`, `mergeGroups`, `wrapToWidth`, original ANSI colors/thresholds, and localized strings (`out: 45.3 tok/s`, `Approx RAM`, `✓ All todos complete (5/5)`, or the original `zh-Hans` equivalents).
 - **Kimi Code's native status slot is physically single-line**: in Kimi Code 2.10.2, `status_line.command` stdout is cut at the first `\n` (`stdout.split('\n')[0]`) and rendered as footer line 1 only (line 2 is drawn by the host as `context: ...`). So for the embedded status line, the plugin calls **the exact same original component functions** (`modelBadge`, `projectParts`, `contextLine`, `usageParts`, `memoryLine`, `speedPart`, `activityLine`, `costPart`, etc.) and packs their untouched original strings into one line by priority and width.
 - **Full multi-line view**: run `node hud.mjs --preview` (prints both the original multi-line view and the embedded single line) or `node hud.mjs --watch` (live multi-line panel refreshing every second).
 
 ## Default enabled elements
 
-The default preset mirrors a fully-enabled claude-hud setup (`lineLayout: "expanded"`, `language: "zh-Hans"`):
+The default preset enables a rich set of components (`lineLayout: "expanded"`, `language: "zh-Hans"`):
 
 - Header cluster: `[Model ◑ effort]`, project dir, `git:(branch* ↑n ↓n)`, session title, `⏱ duration`, `Cost $...`, output speed `out: X.X tok/s`.
 - Bars: original context bar and usage windows (5h / 7d from Kimi's `/usages`), supporting original `usageCompact`, `usageValue: percent|remaining`, and all original `timeFormat` modes.
@@ -86,7 +86,7 @@ Plugin slash commands (after `/new` or `/reload`): `/kimi-code-hud:doctor`, `/ki
 
 ## Configuration
 
-File: `~/.kimi-code-hud/config.json` (override root via `KIMI_HUD_HOME`). The schema follows **claude-hud's `HudConfig` format** (`display.*`, `gitStatus.*`, `colors.*`, `language`, `lineLayout`, `elementOrder`, `mergeGroups`).
+File: `~/.kimi-code-hud/config.json` (override root via `KIMI_HUD_HOME`). The schema uses a **layered object structure** (`display.*`, `gitStatus.*`, `colors.*`, `language`, `lineLayout`, `elementOrder`, `mergeGroups`).
 
 Selected options (defaults from the full preset):
 
@@ -99,7 +99,7 @@ Selected options (defaults from the full preset):
 | `display.showMemoryUsage` | `true` | RAM bar + bytes |
 | `display.showSpeed` | `true` | Output speed (`out: X.X tok/s`) |
 | `display.showTools` / `showSkills` / `showMcp` / `showAgents` / `showTodos` | `true` | Original activity segments |
-| `display.usageValue` | `percent` | `percent` (used, claude-hud default) or `remaining` |
+| `display.usageValue` | `percent` | `percent` (used, default) or `remaining` |
 | `display.usageCompact` | `true` | Original compact usage format; `false` gives the original bar + `Usage` label |
 | `display.showCost` | `true` | Local cost estimate using official API list prices |
 | `display.showSessionTokens` / `showCompactions` / `showCacheHitRate` / `showConfigCounts` | `true` | Stats and environment counts |
@@ -128,4 +128,4 @@ npm test
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md). ## Acknowledgments
 
-Rendering components derive in part from [claude-hud](https://github.com/jarrodwatts/claude-hud) (MIT License, Copyright (c) jarrodwatts); the permission-cage architecture follows the agy-hud approach. License: MIT.
+License: [MIT](./LICENSE). Third-party license notices are listed in [NOTICE](./NOTICE).

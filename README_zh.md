@@ -9,9 +9,9 @@
 
 ## 渲染与显示说明
 
-渲染组件基于 [claude-hud](https://github.com/jarrodwatts/claude-hud)（MIT 许可）的成熟实现构建（`src/render/`、`src/i18n/`、`src/git.ts`、`src/stdin.ts`、`src/usage-pace.ts` 等，MIT 许可）：
+渲染层由模块化的多行与单行状态组件构成（`src/render/`、`src/i18n/`、`src/git.ts`、`src/stdin.ts` 等）：
 
-- **多行排版**（`expanded` / `compact` 布局、`elementOrder` 排序、`mergeGroups` 合并、行内折行 `wrapToWidth`、原版 ANSI 配色与阈值、原版 i18n 中英文案如 `输出: 45.3 tok/s`、`内存 ...`、`✓ 全部完成 (2/2)` 等）保持一致的渲染格式与配色。
+- **多行排版**（`expanded` / `compact` 布局、`elementOrder` 排序、`mergeGroups` 合并、行内折行 `wrapToWidth`、统一配色与阈值、中英文案如 `输出: 45.3 tok/s`、`内存 ...`、`✓ 全部完成 (2/2)` 等）保持一致的渲染格式与配色。
 - **Kimi 原生底部状态栏的物理限制**：Kimi Code 2.10.2 宿主对 `tui.toml` 的 `status_line.command` **只取 stdout 的第一行**绘制底部行 1（行 2 固定由宿主绘制 `context: ...`，见宿主 `FooterComponent.render`）。因此嵌入 kimi 底部时，插件调用**同一批原版组件渲染函数**（`modelBadge`、`projectParts`、`contextLine`、`usageParts`、`memoryLine`、`speedPart`、`activityLine`、`costPart` 等），把每个原版零件按优先级与宽度择优装入一行——**每个保留零件的文字与颜色仍是原版原文**，仅为适配单行宽度而省略部分零件。
 - **查看完整多行实时面板**：在终端运行 `node hud.mjs --preview`（同时展示原版多行和嵌入单行）或 `node hud.mjs --watch`（每秒实时刷新原版多行，跟随当前最新活跃会话）。
 
@@ -87,7 +87,7 @@ node "$NODE_HUD" --doctor
 
 ## 配置
 
-配置文件：`~/.kimi-code-hud/config.json`（可用环境变量 `KIMI_HUD_HOME` 覆盖根目录）。**配置结构兼容 claude-hud 的 `HudConfig` 格式**（`display.*`、`gitStatus.*`、`colors.*` 等），缺失或非法键回退默认。
+配置文件：`~/.kimi-code-hud/config.json`（可用环境变量 `KIMI_HUD_HOME` 覆盖根目录）。**配置采用分层对象结构**（`display.*`、`gitStatus.*`、`colors.*` 等），缺失或非法键回退默认。
 
 常用配置项：
 
@@ -103,7 +103,7 @@ node "$NODE_HUD" --doctor
 | `display.showSpeed` | `true` | 显示输出速率 `输出: X.X tok/s` / `out: X.X tok/s` |
 | `display.showTools` / `showAgents` / `showTodos` / `showSkills` / `showMcp` | `true` | 活动各行开关（插件内对应 `display.showTools` 等完整路径） |
 | `display.showUsage` / `display.usageBarEnabled` | `true` | 配额显示与进度条 |
-| `display.usageValue` | `percent` | 原版配额口径：`percent`（已用，与 claude-hud 默认一致）或 `remaining`（剩余额度） |
+| `display.usageValue` | `percent` | 原版配额口径：`percent`（已用百分比，默认）或 `remaining`（剩余百分比） |
 | `display.usageCompact` | `true` | 原版紧凑配额格式（`5h: ...`）；设为 `false` 显示带 bar 的原版 `Usage` 风格 |
 | `display.usageValue` + `timeFormat` | `relative` | 重置时间格式：`relative` / `absolute` / `both` / `elapsed` / `elapsedAndAbsolute` |
 | `display.showCost` / `showDailyCost` | `true` / `false` | 会话费用估算（本地按官方 API 刊例价估算，见下方说明） |
@@ -137,16 +137,16 @@ node "$NODE_HUD" --preset compact   # 等价于 lineLayout=compact
 
 ## 致谢与许可
 
-渲染组件部分实现源自 [claude-hud](https://github.com/jarrodwatts/claude-hud)（MIT License，Copyright (c) jarrodwatts），权限隔离架构参考了同作者的 agy-hud 设计思路，在此致谢。许可证详情见 [LICENSE](./LICENSE)。
+许可证详情见 [LICENSE](./LICENSE)，第三方组件许可声明见 [NOTICE](./NOTICE)。
 
 ## 成本估算与配额口径说明
 
 - **会话费用 `Cost`**：Kimi 订阅本身不按 token 扣费，此数值为**本地按 Moonshot 开放平台 API 刊例价**（[官方价格页](https://platform.kimi.ai/docs/pricing/chat)：如 `kimi-k3.2-flash` 输入 $0.30 / 输出 $1.20 / 缓存命中 $0.006 每 MTok）乘以会话累计 token 得出的等价估算，仅供参照，非账单扣费；未收录价格的模型不显示费用。
-- **订阅配额**：读取官方 `GET /usages` 的 `used_ratio`（已用比例）与重置时间。默认 `usageValue: 'percent'` 与 claude-hud 一致显示已用百分比（满 100% 时触发原版 `Limit reached` 提醒）；设 `usageValue: 'remaining'` 则显示剩余百分比（进度条仍按原版组件规则绘制）。配额 token 只发往 `api.kimi.com` 或 `api.kimi.ai` 官方 HTTPS 域名。
+- **订阅配额**：读取官方 `GET /usages` 的 `used_ratio`（已用比例）与重置时间。默认 `usageValue: 'percent'` 显示已用百分比（满 100% 时触发原版 `Limit reached` 提醒）；设 `usageValue: 'remaining'` 则显示剩余百分比（进度条仍按原版组件规则绘制）。配额 token 只发往 `api.kimi.com` 或 `api.kimi.ai` 官方 HTTPS 域名。
 
 ## 安全模型
 
-与 claude-hud / agy-hud 相同的权限隔离：
+权限隔离设计：
 
 - 渲染逻辑运行在一个**常驻的 `node --permission` 权限笼 Worker 进程**中（按需自动拉起、空闲 90 秒自动退出）。每次状态栏刷新不再冷启动内层 Node，而是通过私有目录下的原子文件队列收发请求（**不开 TCP 端口、不触发 Windows 防火墙弹窗、权限围栏完全不变**）。这解决了 Windows 上双层 Node 冷启动导致 400ms+ 超时的问题；热身后单帧端到端通常为几十毫秒，稳定低于宿主 300ms 截止线。首次安装/重启后首帧若正在拉起 Worker 会自动回退内置行，1 秒后下一帧即正常显示。
 - **Node 权限模型禁止**：启动任何外部命令（含 `git`）、访问网络、读取 OAuth 凭据和含 `api_key` 的 `config.toml`、写 `dataDir` 之外的文件（如 `tui.toml`）。

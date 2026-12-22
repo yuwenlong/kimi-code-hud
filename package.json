@@ -18,7 +18,8 @@
     "ARCHITECTURE.md",
     "package.json",
     "bin/",
-    "vendor/"
+    "vendor/",
+    "NOTICE"
   ],
   "repository": {
     "type": "git",
