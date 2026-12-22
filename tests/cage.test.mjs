@@ -90,7 +90,7 @@ test('end-to-end statusline render outputs one clean line within budget', async 
     const runFrame = () => {
       const t0 = performance.now();
       const res = runHud([], { input: payload, env: { ...env, COLUMNS: '200' } });
-      return { status: res.status, stdout: res.stdout, ms: Math.round(performance.now() - t0) };
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr, ms: Math.round(performance.now() - t0) };
     };
 
     const dataDir = path.join(env.KIMI_HUD_HOME, 'data');
@@ -117,7 +117,7 @@ test('end-to-end statusline render outputs one clean line within budget', async 
         await new Promise((r) => setTimeout(r, 200));
         warm = runFrame();
       }
-      assert.equal(warm.status, 0, `worker should become ready, got status ${warm.status}`);
+      assert.equal(warm.status, 0, `worker should become ready, got status ${warm.status} stderr=${warm.stderr}`);
       await new Promise((r) => setTimeout(r, 200));
 
       const times = [];

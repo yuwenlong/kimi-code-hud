@@ -158,6 +158,7 @@ async function gitNumstatProbe(cwd, paths) {
 export function scheduleQuotaRefresh(paths) {
   if (!fs.existsSync(paths.quotaRefreshMjs)) return;
   try {
+    fs.mkdirSync(paths.dataDir, { recursive: true });
     const child = spawn(process.execPath, [paths.quotaRefreshMjs], {
       cwd: paths.dataDir,
       stdio: 'ignore',
@@ -165,6 +166,7 @@ export function scheduleQuotaRefresh(paths) {
       windowsHide: true,
       env: { ...process.env, NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY || '1' },
     });
+    child.on('error', () => {});
     child.unref();
   } catch {}
 }
