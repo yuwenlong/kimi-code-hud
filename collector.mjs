@@ -11,7 +11,7 @@ import { getMemoryUsage, readSessionMeta, computeEnvCounts } from './runtime/env
 import {
   readQuotaCache,
   shouldRefreshQuota,
-  refreshQuotaNow,
+
   resolveQuotaEndpointForPaths,
 } from './runtime/quota-refresh.mjs';
 
@@ -84,17 +84,13 @@ export function findSessionDir(sessionId, paths) {
   return null;
 }
 
-export function computeCageGrants(paths, sessionDir) {
-  const read = new Set([paths.fenceMjs, paths.srcDir]);
-  if (sessionDir) {
-    const agentsDir = path.join(sessionDir, 'agents');
-    if (isDir(agentsDir)) read.add(agentsDir);
-  }
-  if (fs.existsSync(paths.configJson)) read.add(paths.configJson);
+export function computeCageGrants(paths) {
   fs.mkdirSync(paths.dataDir, { recursive: true });
-  read.add(paths.dataDir);
-  return { read: [...read], write: [paths.dataDir] };
+  const read = [paths.fenceMjs, paths.srcDir, paths.sessionsRoot, paths.dataDir];
+  return { read, write: [paths.dataDir] };
 }
+
+export const ALL_PROBES = ['git.status', 'git.numstat', 'git.branch', 'git.describe', 'git.repo', 'kimi.quota'];
 
 function runGit(cwd, args, timeoutMs) {
   return new Promise((resolve) => {
@@ -155,7 +151,7 @@ async function gitNumstatProbe(cwd, paths) {
   return { stdout };
 }
 
-let warmupPromise = null;
+
 
 /** Trigger detached background refresh; never blocks the statusline frame. */
 export function scheduleQuotaRefresh(paths) {
@@ -210,21 +206,8 @@ export function createProbes({ stdin, paths, sessionDir }) {
               const res = await cachedGitSimple(cwd, paths, 'remoteUrl', ['config', '--get', 'remote.origin.url'], 60_000);
               out[name] = parseGitHubRepo(res?.stdout);
             } else if (name === 'kimi.quota') {
-              let snap = readQuotaCache(paths, endpoint);
-              if (shouldRefreshQuota(snap, paths)) {
-                if (!snap) {
-                  // Cold start with no cache: allow a short in-flight wait so the first frames show numbers.
-                  if (!warmupPromise) {
-                    warmupPromise = refreshQuotaNow(paths)
-                      .catch(() => null)
-                      .finally(() => { warmupPromise = null; });
-                  }
-                  await Promise.race([warmupPromise, new Promise((r) => setTimeout(r, 90))]);
-                  snap = readQuotaCache(paths, endpoint);
-                } else {
-                  scheduleQuotaRefresh(paths);
-                }
-              }
+              const snap = readQuotaCache(paths, endpoint);
+              if (shouldRefreshQuota(snap, paths)) scheduleQuotaRefresh(paths);
               out[name] = snap
                 ? { data: snap.data, fetchedAt: snap.fetchedAt, ageMs: snap.ageMs }
                 : { data: null, fetchedAt: null, ageMs: null };

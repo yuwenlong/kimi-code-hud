@@ -1,33 +1,34 @@
 #!/usr/bin/env node
 // Capability owner and statusline entry point.
-// Spawns src/main.ts inside `node --permission` + fence.mjs and serves its bounded probes.
+// Rendering runs inside ONE long-lived `node --permission` + fence.mjs worker per environment.
+// Short-lived statusline invocations talk to it through atomic files in a private queue directory,
+// eliminating per-frame Node cold starts (the cause of >400ms Windows statusline timeouts).
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { resolvePaths, statusLineCommandFor, isOurStatusLineCommand, checkPluginEnabled } from './runtime/paths.mjs';
 import { inspectStatusLineCommand, setStatusLineCommand, removeStatusLineCommand, atomicWriteFile } from './runtime/toml.mjs';
 import { refreshQuotaNow, readQuotaCache, resolveQuotaEndpointForPaths } from './runtime/quota-refresh.mjs';
-import { findSessionDir, computeCageGrants, createProbes, buildInitPayload } from './collector.mjs';
+import { findSessionDir, computeCageGrants, createProbes, buildInitPayload, ALL_PROBES } from './collector.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OWNER_START = performance.now();
-// Host hard deadline is 300ms from spawn of `sh -c ...`; cap total owner+cage wall time at 275ms.
-const TOTAL_BUDGET_MS = 285;
-export const DEFAULT_WALL_MS = 250;
-const MAX_STDOUT_BYTES = 256 * 1024;
+export const WORKER_PROTOCOL = 'q1';
+export const DEFAULT_WALL_MS = 185;
+const LOCK_MAX_AGE_MS = 8_000;
+const SPAWN_LOCK_TTL_MS = 3_000;
 const MAX_STDIN_BYTES = 1024 * 1024;
 
 export function resolveWallMs(env = process.env) {
   const raw = Number.parseInt(env.KIMI_HUD_TIMEOUT_MS ?? '', 10);
-  const requested = Number.isInteger(raw) && raw > 0 ? Math.min(275, Math.max(60, raw)) : DEFAULT_WALL_MS;
-  const remaining = Math.floor(TOTAL_BUDGET_MS - (performance.now() - OWNER_START));
-  return Math.max(60, Math.min(requested, remaining));
+  return Number.isInteger(raw) && raw > 0 ? Math.min(220, Math.max(30, raw)) : DEFAULT_WALL_MS;
 }
 
-export function readStdin(stream = process.stdin, timeoutMs = 80) {
+export function readStdin(stream = process.stdin, timeoutMs = 60) {
   if (stream.isTTY) return Promise.resolve(null);
   return new Promise((resolve) => {
     let raw = '';
@@ -71,9 +72,29 @@ export function readStdin(stream = process.stdin, timeoutMs = 80) {
   });
 }
 
-export function cageArgs({ grants, audit = false, entry = path.join(ROOT, 'src', 'main.ts') }) {
+function workerFiles(paths) {
+  return {
+    queueDir: path.join(paths.dataDir, `queue-${WORKER_PROTOCOL}`),
+    lockFile: path.join(paths.dataDir, `worker-${WORKER_PROTOCOL}.lock.json`),
+    spawnLock: path.join(paths.dataDir, `worker-${WORKER_PROTOCOL}.spawn.lock`),
+  };
+}
+
+export function workerSpawnArgs(paths, grants = computeCageGrants(paths)) {
   return [
-    audit ? '--permission-audit' : '--permission',
+    '--permission',
+    ...grants.read.map((p) => `--allow-fs-read=${p}`),
+    ...grants.write.map((p) => `--allow-fs-write=${p}`),
+    '--disallow-code-generation-from-strings',
+    `--import=${pathToFileURL(path.join(ROOT, 'fence.mjs')).href}`,
+    path.join(ROOT, 'src', 'worker.ts'),
+  ];
+}
+
+// Kept for compatibility checks in tests/tools.
+export function cageArgs({ grants, entry = path.join(ROOT, 'src', 'worker.ts') }) {
+  return [
+    '--permission',
     ...grants.read.map((p) => `--allow-fs-read=${p}`),
     ...grants.write.map((p) => `--allow-fs-write=${p}`),
     '--disallow-code-generation-from-strings',
@@ -82,133 +103,122 @@ export function cageArgs({ grants, audit = false, entry = path.join(ROOT, 'src',
   ];
 }
 
-export function runCage({ initPayload, grants, probes, wallMs = DEFAULT_WALL_MS, audit = false, entry }) {
-  return new Promise((resolve, reject) => {
-    const startedAt = performance.now();
-    let child;
+function workerEnv(env, dataDir) {
+  const out = { KIMI_HUD_WORKER_DATA_DIR: dataDir };
+  for (const k of [
+    'PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP',
+    'TZ', 'LANG', 'LC_ALL', 'NO_COLOR', 'TERM', 'KIMI_HUD_NO_COLOR',
+    'KIMI_HUD_FORCE_ASCII', 'KIMI_HUD_FORCE_UNICODE', 'KIMI_HUD_WORKER_IDLE_MS',
+  ]) {
+    if (typeof env[k] === 'string') out[k] = env[k];
+  }
+  return out;
+}
+
+export function isWorkerAlive(paths, now = Date.now()) {
+  const { lockFile } = workerFiles(paths);
+  try {
+    const st = fs.statSync(lockFile);
+    if (now - st.mtimeMs > LOCK_MAX_AGE_MS) return false;
+    const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    return lock?.protocol === WORKER_PROTOCOL && typeof lock.pid === 'number';
+  } catch {
+    return false;
+  }
+}
+
+export function ensureWorker(paths, env = process.env) {
+  if (isWorkerAlive(paths)) return true;
+  const { spawnLock } = workerFiles(paths);
+  const now = Date.now();
+  try {
+    const st = fs.statSync(spawnLock);
+    if (now - st.mtimeMs < SPAWN_LOCK_TTL_MS) return false;
+    fs.rmSync(spawnLock, { force: true });
+  } catch {}
+
+  try {
+    fs.mkdirSync(paths.dataDir, { recursive: true });
+    fs.writeFileSync(spawnLock, String(now), { flag: 'wx', mode: 0o600 });
+  } catch {
+    return false;
+  }
+
+  try {
+    const child = spawn(process.execPath, workerSpawnArgs(paths), {
+      cwd: ROOT,
+      env: workerEnv(env, paths.dataDir),
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function callWorkerOnce(paths, message, budgetMs) {
+  const { queueDir } = workerFiles(paths);
+  try { fs.mkdirSync(queueDir, { recursive: true }); } catch { return null; }
+  const id = `${Date.now().toString(36)}-${crypto.randomBytes(5).toString('hex')}`;
+  const reqPath = path.join(queueDir, `req-${id}.json`);
+  const tmpPath = path.join(queueDir, `tmp-${id}`);
+  const respPath = path.join(queueDir, `resp-${id}.json`);
+
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(message), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, reqPath);
+  } catch {
+    try { fs.rmSync(tmpPath, { force: true }); } catch {}
+    return null;
+  }
+
+  const deadline = performance.now() + budgetMs;
+  while (performance.now() < deadline) {
     try {
-      child = spawn(process.execPath, cageArgs({ grants, audit, entry }), {
-        cwd: ROOT,
-        env: {
-          PATH: process.env.PATH || '',
-          HOME: process.env.HOME || '',
-          USERPROFILE: process.env.USERPROFILE || '',
-          SystemRoot: process.env.SystemRoot || '',
-          TZ: process.env.TZ || '',
-          LANG: process.env.LANG || '',
-          LC_ALL: process.env.LC_ALL || '',
-          NO_COLOR: process.env.NO_COLOR || '',
-          TERM: process.env.TERM || '',
-          COLUMNS: process.env.COLUMNS || '',
-          KIMI_HUD_FORCE_ASCII: process.env.KIMI_HUD_FORCE_ASCII || '',
-          KIMI_HUD_FORCE_UNICODE: process.env.KIMI_HUD_FORCE_UNICODE || '',
-          KIMI_HUD_NO_COLOR: process.env.KIMI_HUD_NO_COLOR || '',
-          KIMI_HUD_THEME: process.env.KIMI_HUD_THEME || '',
-        },
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
-    } catch (err) {
-      reject(err);
-      return;
-    }
-
-    let settled = false;
-    let buffered = '';
-    let bytes = 0;
-    let stderrTail = '';
-    let auditReport = [];
-
-    const cleanup = (kill) => {
-      clearTimeout(timer);
-      if (kill) {
-        try { child.kill('SIGKILL'); } catch {}
+      if (fs.existsSync(respPath)) {
+        const raw = fs.readFileSync(respPath, 'utf8');
+        try { fs.rmSync(respPath, { force: true }); } catch {}
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !parsed.error) return parsed;
+        return null;
       }
-      try { child.stdin?.end(); } catch {}
-      try { child.stdin?.destroy(); } catch {}
-      try { child.stdout?.destroy(); } catch {}
-      try { child.stderr?.destroy(); } catch {}
-      try { child.unref(); } catch {}
-    };
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup(true);
-      reject(new Error(`cage timed out after ${wallMs}ms`));
-    }, wallMs);
+    } catch {}
+    await new Promise((r) => setTimeout(r, 4));
+  }
+  return null;
+}
 
-    const send = (msg) => {
-      try {
-        if (!child.stdin.destroyed && child.stdin.writable) child.stdin.write(`${JSON.stringify(msg)}\n`);
-      } catch {}
-    };
+export async function runViaWorkerReliable(paths, initPayload, probesData, timeoutMs = 8000) {
+  const deadline = performance.now() + timeoutMs;
+  const started = performance.now();
+  let attempts = 0;
+  while (performance.now() < deadline) {
+    attempts++;
+    ensureWorker(paths);
+    const res = await callWorkerOnce(paths, { init: initPayload, probes: probesData }, 700);
+    if (res) return { ...res, attempts, totalMs: performance.now() - started };
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Error('worker did not respond in time');
+}
 
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdin.on('error', () => {});
-    child.stderr.on('error', () => {});
-    child.stderr.on('data', (chunk) => {
-      stderrTail = (stderrTail + chunk).slice(-8192);
-    });
-    child.stdout.on('data', (chunk) => {
-      if (settled) return;
-      bytes += Buffer.byteLength(chunk, 'utf8');
-      if (bytes > MAX_STDOUT_BYTES) {
-        settled = true;
-        cleanup(true);
-        reject(new Error('cage output too large'));
-        return;
-      }
-      buffered += chunk;
-      let nl = buffered.indexOf('\n');
-      while (nl !== -1) {
-        const rawLine = buffered.slice(0, nl);
-        buffered = buffered.slice(nl + 1);
-        let msg;
-        try {
-          msg = JSON.parse(rawLine);
-        } catch {
-          continue;
-        }
-        if (typeof msg?.line === 'string') {
-          settled = true;
-          cleanup(false);
-          const elapsedMs = performance.now() - startedAt;
-          resolve({ line: msg.line, lines: Array.isArray(msg.lines) ? msg.lines.map(String) : undefined, elapsedMs, stderr: stderrTail, audit: auditReport });
-          return;
-        }
-        if (Number.isSafeInteger(msg?.id) && Array.isArray(msg.ask)) {
-          Promise.resolve(probes.get(msg.ask)).then((answers) => send({ id: msg.id, answers }));
-        }
-        nl = buffered.indexOf('\n');
-      }
-    });
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup(false);
-      reject(err);
-    });
-    child.on('close', (code) => {
-      const m = /^kimi-code-hud audit (.*)$/m.exec(stderrTail);
-      if (m) {
-        try { auditReport = JSON.parse(m[1]); } catch {}
-      }
-      if (settled) return;
-      settled = true;
-      cleanup(false);
-      reject(new Error(`cage exited ${code}: ${stderrTail.slice(-300)}`));
-    });
-    send({ type: 'init', ...initPayload });
-  });
+export async function shutdownWorker(paths) {
+  const { lockFile } = workerFiles(paths);
+  let token;
+  try { token = JSON.parse(fs.readFileSync(lockFile, 'utf8')).token; } catch { return false; }
+  const res = await callWorkerOnce(paths, { control: 'shutdown', token }, 1000);
+  return Boolean(res?.ok);
 }
 
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]?|[\x00-\x08\x0a-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const SGR = /^\x1b\[[0-9;]*m$/;
 
-/** Keep SGR colour sequences only; strip every other control/escape/bidi character. */
 export function terminalFilter(line) {
-  return String(line).replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]?|[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (seq) => (SGR.test(seq) ? seq : '')).replace(/[\r\n]/g, ' ');
+  return String(line).replace(ESCAPES, (seq) => (SGR.test(seq) ? seq : '')).replace(/[\r\n]/g, ' ');
 }
 
 function resolveColumns() {
@@ -219,7 +229,7 @@ function resolveColumns() {
   } catch {}
   try {
     const fd = fs.openSync('/dev/tty', 'r+');
-    const tty = requireTty();
+    const tty = ttyModule();
     const ws = new tty.WriteStream(fd);
     const cols = ws.columns;
     try { ws.destroy(); } catch {}
@@ -229,7 +239,7 @@ function resolveColumns() {
   return null;
 }
 import tty from 'node:tty';
-function requireTty() { return tty; }
+function ttyModule() { return tty; }
 
 export function isHudDisabled(paths) {
   try {
@@ -255,17 +265,19 @@ export async function renderStatusline() {
     cleanupStatusLineIfDisabled(paths);
     process.exit(1);
   }
-  const stdin = await readStdin();
+  const stdin = await readStdin(process.stdin, 50);
   const cols = resolveColumns();
   const effectiveStdin = stdin || {};
   const sessionDir = findSessionDir(effectiveStdin.sessionId, paths);
-  const grants = computeCageGrants(paths, sessionDir);
   const probes = createProbes({ stdin: effectiveStdin, paths, sessionDir });
+  const probesData = await probes.get(ALL_PROBES);
   const initPayload = buildInitPayload({ stdin: effectiveStdin, paths, sessionDir });
   if (cols) initPayload.env.COLUMNS = String(cols);
-  initPayload.quotaProbe = await probes.get(['kimi.quota']).then((r) => r['kimi.quota']).catch(() => null);
 
-  const result = await runCage({ initPayload, grants, probes, wallMs: resolveWallMs() });
+  const budget = resolveWallMs();
+  ensureWorker(paths);
+  const result = await callWorkerOnce(paths, { init: initPayload, probes: probesData }, budget);
+  if (!result || typeof result.line !== 'string') process.exit(1);
   const clean = terminalFilter(result.line).trimEnd();
   if (!clean) process.exit(1);
   process.stdout.write(`${clean}\n`);
@@ -348,14 +360,13 @@ function findLatestSessionDir(paths) {
 }
 
 async function renderOnceForView({ paths, stdin, sessionDir, hudConfigPatch = {}, demo = false, columns }) {
-  const grants = computeCageGrants(paths, sessionDir);
   const probes = createProbes({ stdin, paths, sessionDir });
+  const probesData = await probes.get(ALL_PROBES);
   const initPayload = buildInitPayload({ stdin, paths, sessionDir });
-  initPayload.mode = 'lines';
   initPayload.hudConfig = { ...initPayload.hudConfig, ...hudConfigPatch };
   initPayload.env.COLUMNS = String(columns);
   if (demo) makeDemoPayload(initPayload);
-  return runCage({ initPayload, grants, probes, wallMs: 5000 });
+  return runViaWorkerReliable(paths, initPayload, probesData, 10000);
 }
 
 async function cmdPreview(args) {
@@ -366,7 +377,7 @@ async function cmdPreview(args) {
   const stdin = { model: 'K3.2 Flash', cwd, gitBranch: 'main', permissionMode: 'yolo', planMode: false, contextTokens: 335544, maxContextTokens: 1048576, contextUsage: 0.32, sessionId: 'demo-session', version: '2.10.2' };
 
   const res = await renderOnceForView({ paths, stdin, sessionDir: null, hudConfigPatch: { lineLayout: layout }, demo: true, columns });
-  process.stdout.write(`=== ${layout} — 多行面板预览 (${Math.round(res.elapsedMs)}ms, cols=${columns}) ===\n`);
+  process.stdout.write(`=== ${layout} — 多行面板预览 (${Math.round(res.totalMs)}ms, cols=${columns}) ===\n`);
   if (process.env.KIMI_HUD_DEBUG && res.stderr) process.stderr.write(res.stderr);
   process.stdout.write(`${(res.lines || []).join('\n')}\n\n`);
   process.stdout.write(`--- 嵌入 kimi 原生 status_line 效果 ---\n${res.line}\n`);
@@ -390,7 +401,7 @@ async function cmdWatch(args) {
   }
 }
 
-function cmdDoctor() {
+async function cmdDoctor() {
   const paths = resolvePaths();
   const lines = [];
   const nodeMajor = Number(process.versions.node.split('.')[0]);
@@ -414,30 +425,33 @@ function cmdDoctor() {
   lines.push(`Quota cache: ${snap ? `age ${Math.round(snap.ageMs / 1000)}s` : 'empty (refreshes on next frame)'}`);
 
   const stdin = {
-    model: 'K3.2 Flash', cwd: ROOT, gitBranch: null, permissionMode: 'yolo', planMode: false,
+    model: 'K3.2 Flash', cwd: ROOT, gitBranch: 'main', permissionMode: 'yolo', planMode: false,
     contextUsage: 0.12, contextTokens: 125829, maxContextTokens: 1048576,
     sessionId: 'doctor-probe', version: process.env.KIMI_CODE_VERSION || '2.10.2',
   };
-  const grants = computeCageGrants(paths, null);
   const probes = createProbes({ stdin, paths, sessionDir: null });
+  const probesData = await probes.get(ALL_PROBES);
   const initPayload = buildInitPayload({ stdin, paths, sessionDir: null });
 
-  const canAudit = Number(process.versions.node.split('.')[0]) >= 24;
-  return runCage({ initPayload, grants, probes, wallMs: 3000, audit: canAudit }).then((res) => {
-    const outside = (res.audit || []).filter((entry) => !entry.startsWith('FileSystemRead'));
-    lines.push(`Cage render: OK in ${Math.round(res.elapsedMs)}ms`);
-    lines.push(`Cage output: ${res.line}`);
-    lines.push(canAudit
-      ? `Permission audit outside-cage ops: ${outside.length ? outside.join(', ') : 'none'}`
-      : 'Permission audit: skipped on Node <24 (requires --permission-audit); enforcement active via --permission');
-    process.stdout.write(`${lines.join('\n')}\n`);
-    return lines;
-  }, (err) => {
-    lines.push(`Cage render: FAILED — ${err?.message || err}`);
-    process.stdout.write(`${lines.join('\n')}\n`);
+  try {
+    const first = await runViaWorkerReliable(paths, initPayload, probesData, 10000);
+    const warm = [];
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      const res = await runViaWorkerReliable(paths, initPayload, probesData, 5000);
+      warm.push(Math.round(performance.now() - t0));
+      if (i === 4) lines.push(`Worker render sample: ${res.line.replace(/\x1b\[[0-9;]*m/g, '')}`);
+    }
+    const sorted = [...warm].sort((a, b) => a - b);
+    lines.push(`Worker cold start + first render: ${Math.round(first.totalMs)}ms`);
+    lines.push(`Worker round-trip IPC + render (5x): ${warm.join(', ')} ms (median ${sorted[2]}ms)`);
+    lines.push(`Worker permission mode: --permission (isolated; worker idle timeout 90s)`);
+  } catch (err) {
+    lines.push(`Worker render: FAILED — ${err?.message || err}`);
     process.exitCode = 1;
-    return lines;
-  });
+  }
+  process.stdout.write(`${lines.join('\n')}\n`);
+  process.exit(process.exitCode || 0);
 }
 
 function setConfigValue(args) {

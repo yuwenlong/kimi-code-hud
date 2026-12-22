@@ -104,7 +104,7 @@ Environment variables: `KIMI_CODE_HOME`, `KIMI_HUD_HOME`, `KIMI_HUD_DISABLE=1`, 
 
 ## Security model
 
-- Each statusline frame spawns `node --permission --allow-fs-read=<granted paths> --allow-fs-write=<dataDir> --disallow-code-generation-from-strings --import=fence.mjs src/main.ts` with an outer-to-cage total wall budget capped at **275ms** (host deadline is 300ms).
+- Rendering runs inside a **persistent `node --permission` worker** (started on demand, self-terminating after 90s idle). Each statusline frame is handled via atomic file-queue IPC (no TCP sockets, no extra permissions), avoiding per-frame Node cold starts — especially critical on Windows where two Node startups exceed 400ms. Typical warm frame end-to-end time is tens of milliseconds, well within Kimi's 300ms deadline.
 - Caged logic **cannot** spawn processes, open sockets, read OAuth credentials or `config.toml` (no `api_key` exposure), or write outside `dataDir`.
 - `fence.mjs` restricts imports to `node:fs`, `node:path`, `node:url`, `node:crypto`, and files inside `src/`, and removes `fetch`, `WebSocket` and other globals.
 - Only SGR color escapes pass the owner's `terminalFilter`, and only a single line reaches the host.

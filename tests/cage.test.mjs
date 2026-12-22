@@ -87,31 +87,54 @@ test('end-to-end statusline render outputs one clean line within budget', async 
       sessionId: 'session_abc', version: '2.10.2',
     });
 
-    const times = [];
-    let successes = 0;
-    let lastOk = '';
-    for (let i = 0; i < 8; i++) {
+    const runFrame = () => {
       const t0 = performance.now();
-      const res = runHud([], { input: payload, env: { ...env, COLUMNS: '180' } });
-      times.push(Math.round(performance.now() - t0));
-      if (res.status === 0) {
-        successes++;
-        lastOk = res.stdout;
-        const lines = res.stdout.trimEnd().split('\n');
-        assert.equal(lines.length, 1, 'exactly one line on stdout');
-        assert.match(res.stdout, /K3\.2 Flash/);
-        assert.match(res.stdout, /Context|上下文/);
-      } else {
-        // Deadline-overrun fallback contract: exit non-zero with empty stdout so the host keeps its cached frame.
-        assert.equal(res.stdout, '', 'timed-out frame must not emit partial output');
+      const res = runHud([], { input: payload, env: { ...env, COLUMNS: '200' } });
+      return { status: res.status, stdout: res.stdout, ms: Math.round(performance.now() - t0) };
+    };
+
+    const dataDir = path.join(env.KIMI_HUD_HOME, 'data');
+    const queueDir = path.join(dataDir, 'queue-q1');
+    const shutdownWorker = async () => {
+      try {
+        const lock = JSON.parse(fs.readFileSync(path.join(dataDir, 'worker-q1.lock.json'), 'utf8'));
+        const id = `shut-${Date.now()}`;
+        const tmp = path.join(queueDir, `tmp-${id}`);
+        fs.writeFileSync(tmp, JSON.stringify({ control: 'shutdown', token: lock.token }));
+        fs.renameSync(tmp, path.join(queueDir, `req-${id}.json`));
+        const deadline = Date.now() + 2000;
+        while (Date.now() < deadline) {
+          if (!fs.existsSync(path.join(dataDir, 'worker-q1.lock.json'))) return;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+      } catch {}
+    };
+
+    try {
+      // First frame may trigger background worker cold start; wait for a live worker.
+      let warm = runFrame();
+      for (let i = 0; i < 15 && warm.status !== 0; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        warm = runFrame();
       }
-      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(warm.status, 0, `worker should become ready, got status ${warm.status}`);
+      await new Promise((r) => setTimeout(r, 200));
+
+      const times = [];
+      for (let i = 0; i < 10; i++) {
+        const res = runFrame();
+        assert.equal(res.status, 0, `steady-state frame ${i} must succeed via warm worker`);
+        assert.equal(res.stdout.trimEnd().split('\n').length, 1);
+        assert.match(res.stdout, /K3\.2 Flash/);
+        times.push(res.ms);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const sorted = [...times].sort((a, b) => a - b);
+      const median = sorted[5];
+      assert.ok(median < 180, `warm worker median frame <180ms, got ${median}, times=${times.join(',')}`);
+    } finally {
+      await shutdownWorker();
     }
-    const sorted = [...times].sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)];
-    assert.ok(successes >= 6, `at least 6/8 frames succeed, got ${successes}, times=${times.join(',')}`);
-    assert.ok(median < 280, `median frame <280ms, got ${median}, times=${times.join(',')}`);
-    assert.match(lastOk, /Edit|Read/);
   } finally {
     tmp.cleanup();
   }

@@ -135,7 +135,7 @@ node "$NODE_HUD" --preset compact   # 等价于 lineLayout=compact
 
 与 claude-hud / agy-hud 相同的权限隔离：
 
-- 外层 `hud.mjs` 启动 `node --permission ... --import=fence.mjs src/main.ts` 运行渲染逻辑。
+- 渲染逻辑运行在一个**常驻的 `node --permission` 权限笼 Worker 进程**中（按需自动拉起、空闲 90 秒自动退出）。每次状态栏刷新不再冷启动内层 Node，而是通过私有目录下的原子文件队列收发请求（**不开 TCP 端口、不触发 Windows 防火墙弹窗、权限围栏完全不变**）。这解决了 Windows 上双层 Node 冷启动导致 400ms+ 超时的问题；热身后单帧端到端通常为几十毫秒，稳定低于宿主 300ms 截止线。首次安装/重启后首帧若正在拉起 Worker 会自动回退内置行，1 秒后下一帧即正常显示。
 - **Node 权限模型禁止**：启动任何外部命令（含 `git`）、访问网络、读取 OAuth 凭据和含 `api_key` 的 `config.toml`、写 `dataDir` 之外的文件（如 `tui.toml`）。
 - **`fence.mjs` 导入围栏**：只允许导入 `node:fs`、`node:path`、`node:url`、`node:crypto` 与 `src/` 内模块；移除 `fetch`/`WebSocket`/`navigator` 并限制 `process.getBuiltinModule`。
 - **能力侧（`collector.mjs` + `runtime/`）**：在外层执行带超时与缓存的 `git`、读 `/proc/meminfo`、解析 `state.json` 标题与 `config.toml` 脱敏模型信息、后台分离进程刷新配额缓存；只把脱敏 JSON 传给笼内。

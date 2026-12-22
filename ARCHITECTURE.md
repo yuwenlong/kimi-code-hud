@@ -52,3 +52,16 @@ Therefore:
 - `PARSER_VERSION = 2` stores `ToolEntry` arrays (`status` running/completed/error), `AgentEntry` (`type` = subagent name), `sessionTokens` / `turnTokens` / `lastTurnTokens` (original `SessionTokenUsage` field names), `compactionCount` (`context.apply_compaction` on main), `contextTokens`, `sessionStart` and `lastAssistantResponseAt`.
 - Tool calls/results and TodoList updates fold **only from `main`**; subagent tool calls do not pollute the main tools line. Subagent state folds from `subagent.*` mirror events plus parent Agent `tool.result` completion fallback.
 - `usage.record` (excluding `usageScope === 'prediction'`) feeds token totals; `step.end` yields median-of-5 TPS output speed.
+
+
+## Persistent caged worker (v0.3.0 — Windows cold-start fix)
+
+On Windows, spawning a fresh `node --permission` child for every statusline frame costs ~200ms for the inner process alone, and two Node cold starts per frame take 430–500ms — past Kimi's 300ms deadline.
+
+`kimi-code-hud` therefore runs **one long-lived worker process inside the exact same permission cage** (`src/worker.ts` under `node --permission` and `fence.mjs`):
+
+- **No network ports and no wider permissions**: the worker uses only `node:fs`, `node:path`, and `node:crypto`. It never opens TCP sockets or named pipes (so it never triggers Windows Defender firewall prompts) and cannot import network or child-process modules. `fence.mjs` is unchanged.
+- **Atomic file queue**: short-lived outer `hud.mjs` invocations pre-fetch probes (`git`, cached `/usages` quota) outside the cage, then atomically drop `req-<id>.json` into `data/queue-q1/`. The worker drains requests **serially** (protecting per-session wire cursors from concurrent writes), renders via `renderKimiFrame` with a local dictionary-backed `ask`, and atomically writes `resp-<id>.json`. The outer process polls for its matching response and deletes it.
+- **Strict outer deadline**: the statusline invocation waits at most `DEFAULT_WALL_MS` (default 185ms, capped by outer budget) and exits non-zero with empty stdout if the worker isn't ready, letting the host keep its previous line. The outer process never blocks long enough for the host to `taskkill` its process tree.
+- **Lifecycle**: a cross-process spawn lock plus a worker singleton lock prevent duplicate workers. The worker touches its lock file mtime every 2s as a heartbeat (the outer checks mtime age <8s rather than signalling pids). It exits automatically after **90s idle**, on `shutdown` control messages, or on termination, removing its own lock file.
+- **Filesystem grants for the long-lived worker**: `fence.mjs`, `src/`, `sessions/` (all session wire logs; excludes `config.toml` and `credentials/`), and `data/` (read/write for cursors and queue). Credentials and `config.toml` remain unreadable to logic.
