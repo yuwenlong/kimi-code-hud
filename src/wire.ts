@@ -5,10 +5,11 @@ import type { TodoItem, TodoStatus, ToolEntry, AgentEntry, TranscriptData, Sessi
 import { displayLabel, sanitizeDisplayText } from './utils/sanitize.ts';
 
 
-const PARSER_VERSION = 2;
+const PARSER_VERSION = 3;
 const INITIAL_TAIL_BYTES = 2 * 1024 * 1024;
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const STALE_RUNNING_MS = 15 * 60_000;
+const SPEED_MAX_AGE_MS = 3 * 60_000;
 const MAX_KEPT_TOOLS = 1200;
 const MCP_NAME_RE = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/;
 
@@ -54,7 +55,7 @@ interface PersistedState {
   contextTokens?: number;
   lastAssistantModel?: string;
   effort?: string;
-  speeds: number[];
+  speeds: Array<{ v: number; at: number }>;
 }
 
 const zeroUsage = (): SessionTokenUsage => ({ inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 });
@@ -281,8 +282,8 @@ function processLoopEvent(state: PersistedState, ev: Record<string, unknown>, t:
     if (output > 0 && streamMs >= 250) {
       const tps = output / (streamMs / 1000);
       if (tps > 0 && tps <= 1000) {
-        state.speeds.push(tps);
-        if (state.speeds.length > 20) state.speeds = state.speeds.slice(-20);
+        state.speeds.push({ v: tps, at: t || now });
+        if (state.speeds.length > 30) state.speeds = state.speeds.slice(-30);
       }
     }
   }
@@ -507,6 +508,7 @@ export function collectWireResult(
     }
     rebuildRunningIndex(state);
   }
+  state.speeds = state.speeds.filter((x) => x && typeof x.v === 'number' && now - x.at < SPEED_MAX_AGE_MS);
   saveState(stateFile, state);
 
   const tools: ToolEntry[] = state.tools.map((t) => ({
@@ -548,7 +550,7 @@ export function collectWireResult(
   return {
     transcript,
     ...(state.effort ? { effort: state.effort } : {}),
-    tps: median(state.speeds.slice(-5)),
+    tps: median(state.speeds.map((x) => x.v).slice(-5)),
     sessionStartMs: startMs,
   };
 }

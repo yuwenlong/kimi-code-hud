@@ -34,7 +34,8 @@ test('foldRecord builds claude-hud TranscriptData facts (tools, todos, agents, t
   assert.equal(s.compactionCount, 1);
 
   foldRecord(s, { type: 'context.append_loop_event', time: now + 13, event: { type: 'step.end', usage: { output: 200, inputOther: 300, inputCacheRead: 1000, inputCacheCreation: 0 }, llmStreamDurationMs: 4000, model: 'k3.2-flash' } }, 'main', now + 13);
-  assert.deepEqual(s.speeds, [50]);
+  assert.equal(s.speeds.length, 1);
+  assert.equal(s.speeds[0].v, 50);
   assert.equal(s.contextTokens, 1300);
 });
 
@@ -79,6 +80,43 @@ test('collectWireResult incremental cursors, UTF-8 split safety and subagent iso
     const r4 = collectWireResult(agentsDir, dataDir, 'sess1', t + 60);
     assert.equal(r4.transcript.tools.length, 1, 'subagent Bash not added to main tools');
     assert.equal(r4.transcript.tools[0].name, 'Read');
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test('output speed samples expire after inactivity so idle sessions do not show stale tok/s', () => {
+  const tmp = makeTempDir();
+  try {
+    const agentsDir = path.join(tmp.dir, 's1', 'agents');
+    fs.mkdirSync(path.join(agentsDir, 'main'), { recursive: true });
+    const dataDir = path.join(tmp.dir, 'data');
+    const oldTime = Date.now() - 10 * 60_000; // 10 minutes ago
+    const line = JSON.stringify({ type: 'context.append_loop_event', time: oldTime, event: { type: 'step.end', usage: { output: 200 }, llmStreamDurationMs: 800 } });
+    fs.writeFileSync(path.join(agentsDir, 'main', 'wire.jsonl'), line + '\n');
+    const r = collectWireResult(agentsDir, dataDir, 's1', Date.now());
+    assert.equal(r.tps, null, '10-minute-old speed sample must not be shown as current speed');
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test('renderKimiFrame with null sessionDir does not show stale tool or speed data', async () => {
+  const { renderKimiFrame } = await import('../src/render-frame.ts');
+  const tmp = makeTempDir();
+  try {
+    const out = await renderKimiFrame({
+      stdin: { model: 'K3.2 Flash', cwd: tmp.dir, contextTokens: 0, maxContextTokens: 1048576 },
+      modelConfig: { models: {}, providers: {} },
+      hudConfig: { language: 'en' },
+      env: { COLUMNS: '200' },
+      paths: { sessionDir: null, agentsDir: null, dataDir: path.join(tmp.dir, 'data'), configJson: '' },
+      memory: null,
+      envCounts: { agentsMd: 1, rules: 0, hooks: 0 },
+    }, { 'kimi.quota': { data: { usages: { limit_5h: { used_ratio: 0.2 } } } } });
+    const plain = out.lines.map((l) => l.replace(/\x1b\[[0-9;]*m/g, '')).join('\n');
+    assert.ok(!plain.includes('tok/s'), 'no tok/s shown for idle brand-new session');
+    assert.ok(!plain.includes('Bash'), 'no stale tool counts shown');
   } finally {
     tmp.cleanup();
   }

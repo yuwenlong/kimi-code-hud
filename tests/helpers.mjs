@@ -28,6 +28,8 @@ export function makeKimiEnv(tmp) {
     LC_ALL: 'en_US.UTF-8',
     NO_COLOR: '',
     KIMI_HUD_NO_COLOR: '',
+    KIMI_HUD_PTY_CHILD: '',
+    KIMI_HUD_PTY_TOKEN: '',
   };
 }
 
@@ -37,7 +39,7 @@ export function runHud(args, { input = '', env = {}, cwd = ROOT, timeoutMs = 100
     encoding: 'utf8',
     cwd,
     timeout: timeoutMs,
-    env: { KIMI_HUD_DEBUG: '1', ...process.env, ...env },
+    env: { KIMI_HUD_DEBUG: '1', ...process.env, ...env, KIMI_HUD_PTY_CHILD: env.KIMI_HUD_PTY_CHILD ?? '' },
   });
   return res;
 }

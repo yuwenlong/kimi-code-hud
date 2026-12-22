@@ -179,6 +179,8 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
   let dirty = true;
   let renderInFlight = false;
   let cachedSessionDir = null;
+  let cachedSessionId = null;
+  let sessionDirResolved = null;
   let sessionCacheAt = 0;
 
   const payloadFile = path.join(paths.cacheDir, `pty-payload-${ptyToken}.json`);
@@ -193,12 +195,16 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
     try {
       let stdinPayload = {};
       try { stdinPayload = JSON.parse(fs.readFileSync(payloadFile, 'utf8')); } catch {}
-      if (Date.now() - sessionCacheAt > 2000 || !cachedSessionDir) {
-        cachedSessionDir = stdinPayload.sessionId
-          ? collector.findSessionDir(stdinPayload.sessionId, paths)
-          : null;
-        if (!cachedSessionDir) cachedSessionDir = findLatestSessionDirForCwd(paths, process.cwd());
-        sessionCacheAt = Date.now();
+      // Only read session logs for the session explicitly reported by THIS inner kimi instance.
+      // A lazy unstarted session (empty sessionId) is brand new: never show a previous session's activity.
+      sessionDirResolved = null;
+      if (stdinPayload && typeof stdinPayload.sessionId === 'string' && stdinPayload.sessionId) {
+        if (!sessionDirResolved || cachedSessionId !== stdinPayload.sessionId || Date.now() - sessionCacheAt > 15_000) {
+          cachedSessionDir = collector.findSessionDir(stdinPayload.sessionId, paths);
+          cachedSessionId = stdinPayload.sessionId;
+          sessionCacheAt = Date.now();
+        }
+        sessionDirResolved = cachedSessionDir;
       }
       const effectiveStdin = {
         model: 'K3.2 Flash',
@@ -208,7 +214,7 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
         ...stdinPayload,
         version: stdinPayload.version || '2.10.2',
       };
-      const sessionDir = cachedSessionDir;
+      const sessionDir = sessionDirResolved;
       const probes = collector.createProbes({ stdin: effectiveStdin, paths, sessionDir });
       const probesData = await probes.get(collector.ALL_PROBES);
       const initPayload = collector.buildInitPayload({ stdin: effectiveStdin, paths, sessionDir });
@@ -417,26 +423,4 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
     try { closePtyHandle(child); } catch {}
     try { fs.rmSync(payloadFile, { force: true }); } catch {}
   }
-}
-
-function findLatestSessionDirForCwd(paths, cwd) {
-  let best = null;
-  let bestUpdated = 0;
-  try {
-    for (const wd of fs.readdirSync(paths.sessionsRoot, { withFileTypes: true })) {
-      if (!wd.isDirectory() || !wd.name.startsWith('wd_')) continue;
-      const wdPath = path.join(paths.sessionsRoot, wd.name);
-      for (const ses of fs.readdirSync(wdPath, { withFileTypes: true })) {
-        if (!ses.isDirectory()) continue;
-        const dir = path.join(wdPath, ses.name);
-        try {
-          const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
-          if (state.cwd !== cwd) continue;
-          const updated = Number(state.updatedAt) || 0;
-          if (updated > bestUpdated) { bestUpdated = updated; best = dir; }
-        } catch {}
-      }
-    }
-  } catch {}
-  return best;
 }
