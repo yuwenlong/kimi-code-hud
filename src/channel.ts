@@ -1,7 +1,12 @@
 import * as fs from 'node:fs';
-import type { InitMessage } from './types.ts';
 
-export type Ask = (names: string[]) => Promise<Record<string, unknown>>;
+export interface InitMessage {
+  stdin?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export type Probe = string;
+export type Ask = (names: Probe[]) => Promise<Record<string, unknown>>;
 
 export interface Channel {
   init: Promise<InitMessage>;

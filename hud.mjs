@@ -174,7 +174,7 @@ export function runCage({ initPayload, grants, probes, wallMs = DEFAULT_WALL_MS,
           settled = true;
           cleanup(false);
           const elapsedMs = performance.now() - startedAt;
-          resolve({ line: msg.line, elapsedMs, stderr: stderrTail, audit: auditReport });
+          resolve({ line: msg.line, lines: Array.isArray(msg.lines) ? msg.lines.map(String) : undefined, elapsedMs, stderr: stderrTail, audit: auditReport });
           return;
         }
         if (Number.isSafeInteger(msg?.id) && Array.isArray(msg.ask)) {
@@ -271,75 +271,121 @@ export async function renderStatusline() {
   process.exit(0);
 }
 
-async function cmdPreview(args) {
-  const paths = resolvePaths();
-  const demoStdin = {
-    model: 'K3.2 Flash',
-    cwd: '/data/code/github/kimi-code-hud',
-    gitBranch: 'main',
-    permissionMode: 'yolo',
-    planMode: false,
-    contextUsage: 0.32,
-    contextTokens: 335544,
-    maxContextTokens: 1048576,
-    sessionId: args.sessionId || 'demo-session',
-    version: '2.10.2',
+function makeDemoPayload(basePayload) {
+  const tNow = Date.now();
+  basePayload.sessionMeta = { title: '实现 kimi-code-hud 项目', createdAt: tNow - 12 * 60_000 };
+  basePayload.envCounts = { agentsMd: 2, rules: 8, hooks: 12 };
+  basePayload.demoGitStatus = {
+    branch: 'main',
+    isDirty: true,
+    ahead: 2,
+    behind: 1,
+    lineDiff: { added: 128, deleted: 24 },
+    fileStats: { modified: 4, added: 1, deleted: 0, untracked: 2, trackedFiles: [] },
   };
-  const stdin = (await readStdin(process.stdin, 60)) || demoStdin;
-  const sessionDir = findSessionDir(stdin.sessionId, paths);
+  basePayload.demoQuotaWindows = [
+    { key: '5h', label: '5h', usedRatio: 0.25, resetAtMs: tNow + 3.6 * 3600_000 },
+    { key: '7d', label: '7d', usedRatio: 0.58, resetAtMs: tNow + 4.2 * 86400_000 },
+  ];
+  basePayload.demoWire = {
+    effort: 'high',
+    tps: 42.5,
+    sessionStartMs: tNow - 12 * 60_000,
+    transcript: {
+      tools: [
+        { id: 't1', name: 'Read', target: '/src/a.ts', status: 'completed', startTime: tNow - 90000, endTime: tNow - 89000 },
+        { id: 't2', name: 'Read', target: '/src/b.ts', status: 'completed', startTime: tNow - 88000, endTime: tNow - 87000 },
+        { id: 't3', name: 'Read', target: '/src/c.ts', status: 'completed', startTime: tNow - 86000, endTime: tNow - 85000 },
+        { id: 't4', name: 'Grep', target: 'auth', status: 'completed', startTime: tNow - 80000, endTime: tNow - 79000 },
+        { id: 't5', name: 'Edit', target: '/data/code/github/kimi-code-hud/src/auth.ts', status: 'running', startTime: tNow - 4000 },
+      ],
+      skills: ['check-kimi-code-docs', 'ponytail'],
+      mcpServers: ['kimi-cu', 'codegraph', 'amap-maps'],
+      mcpErrors: [],
+      agents: [
+        { id: 'a1', type: 'explore', effort: 'high', description: 'Finding auth code paths', status: 'running', startTime: tNow - 125000 },
+        { id: 'a2', type: 'coder', description: 'Write unit tests', status: 'running', startTime: tNow - 12000 },
+      ],
+      todos: [
+        { content: '搭建插件骨架', status: 'completed' },
+        { content: '实现权限笼与入口', status: 'completed' },
+        { content: '1:1 复刻原版渲染器与全量元素', status: 'in_progress' },
+        { content: '编写单元测试', status: 'pending' },
+        { content: '本机 kimi 实测', status: 'pending' },
+      ],
+      sessionStart: new Date(tNow - 12 * 60_000).toISOString(),
+      lastAssistantResponseAt: new Date(tNow - 3000).toISOString(),
+      sessionTokens: { inputTokens: 68000, outputTokens: 12400, cacheCreationTokens: 42000, cacheReadTokens: 950000 },
+      compactionCount: 1,
+      contextTokens: 335544,
+      lastAssistantModel: 'k3.2-flash',
+    },
+  };
+  return basePayload;
+}
+
+function findLatestSessionDir(paths) {
+  try {
+    let best = null;
+    let bestMtime = 0;
+    for (const wd of fs.readdirSync(paths.sessionsRoot, { withFileTypes: true })) {
+      if (!wd.isDirectory() || !wd.name.startsWith('wd_')) continue;
+      const wdPath = path.join(paths.sessionsRoot, wd.name);
+      for (const ses of fs.readdirSync(wdPath, { withFileTypes: true })) {
+        if (!ses.isDirectory()) continue;
+        const wire = path.join(wdPath, ses.name, 'agents', 'main', 'wire.jsonl');
+        try {
+          const st = fs.statSync(wire);
+          if (st.mtimeMs > bestMtime) { bestMtime = st.mtimeMs; best = path.join(wdPath, ses.name); }
+        } catch {}
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function renderOnceForView({ paths, stdin, sessionDir, hudConfigPatch = {}, demo = false, columns }) {
   const grants = computeCageGrants(paths, sessionDir);
   const probes = createProbes({ stdin, paths, sessionDir });
-  const basePayload = buildInitPayload({ stdin, paths, sessionDir });
-  const cols = resolveColumns() || 180;
-  basePayload.env.COLUMNS = String(cols);
-  basePayload.demoQuota = {
-    data: {
-      usages: {
-        limit_5h: { used_ratio: 0.24, reset_time: new Date(Date.now() + 3.6 * 3600_000).toISOString() },
-        limit_7d: { used_ratio: 0.58, reset_time: new Date(Date.now() + 4.2 * 86400_000).toISOString() },
-      },
-    },
-    fetchedAt: Date.now(),
-    ageMs: 1000,
-  };
-  basePayload.demoGit = {
-    status: '# branch.oid 1234567890abcdef\0# branch.head main\0# branch.ab +1 -0\0!1 .M N... 100644 100644 100644 1111111 2222222 src/main.ts\0? README_zh.md\0',
-    numstat: '12\t3\tsrc/main.ts\0',
-  };
-  const tNow = Date.now();
-  basePayload.demoWire = {
-    runningTools: [{ name: 'Edit', target: 'src/auth.ts', since: tNow - 4000 }],
-    completedCounts: [['Read', 3], ['Grep', 2], ['Bash', 2]],
-    errorCount: 0,
-    skills: ['check-kimi-code-docs', 'ponytail'],
-    mcpServers: ['kimi-cu', 'codegraph'],
-    mcpErrors: [],
-    mcpCalls: 3,
-    agents: [
-      { id: 'a1', name: 'explore', description: 'Finding auth code paths', effort: 'high', status: 'running', startTime: tNow - 125000 },
-      { id: 'a2', name: 'coder', description: 'Write unit tests', effort: 'high', status: 'running', startTime: tNow - 12000 },
-    ],
-    todos: [
-      { content: '搭建插件骨架', status: 'completed' },
-      { content: '实现权限笼与入口', status: 'completed' },
-      { content: '实现 wire 解析与渲染', status: 'in_progress' },
-      { content: '编写单元测试', status: 'pending' },
-      { content: '本机 kimi 实测', status: 'pending' },
-    ],
-    usage: { input: 18000, output: 12400, cacheRead: 950000, cacheCreation: 42000 },
-    tps: 46.2,
-    modelAlias: 'kimi-code/k3.2-flash',
-    effort: 'high',
-    activeTurnSince: tNow - 15000,
-  };
+  const initPayload = buildInitPayload({ stdin, paths, sessionDir });
+  initPayload.mode = 'lines';
+  initPayload.hudConfig = { ...initPayload.hudConfig, ...hudConfigPatch };
+  initPayload.env.COLUMNS = String(columns);
+  if (demo) makeDemoPayload(initPayload);
+  return runCage({ initPayload, grants, probes, wallMs: 5000 });
+}
 
-  const presets = args.presets || ['expanded', 'compact', 'minimal'];
-  for (const preset of presets) {
-    const init = { ...basePayload, hudConfig: { ...basePayload.hudConfig, preset } };
-    const t0 = performance.now();
-    const res = await runCage({ initPayload: init, grants, probes, wallMs: 2000 });
-    process.stdout.write(`${preset} (${Math.round(performance.now() - t0)}ms, cols=${cols}):\n`);
-    process.stdout.write(`${res.line}\n\n`);
+async function cmdPreview(args) {
+  const paths = resolvePaths();
+  const cwd = process.cwd();
+  const columns = resolveColumns() || 200;
+  const layout = args.includes('--compact') ? 'compact' : 'expanded';
+  const stdin = { model: 'K3.2 Flash', cwd, gitBranch: 'main', permissionMode: 'yolo', planMode: false, contextTokens: 335544, maxContextTokens: 1048576, contextUsage: 0.32, sessionId: 'demo-session', version: '2.10.2' };
+
+  const res = await renderOnceForView({ paths, stdin, sessionDir: null, hudConfigPatch: { lineLayout: layout }, demo: true, columns });
+  process.stdout.write(`=== ${layout} — claude-hud 1:1 原版多行效果 (${Math.round(res.elapsedMs)}ms, cols=${columns}) ===\n`);
+  if (process.env.KIMI_HUD_DEBUG && res.stderr) process.stderr.write(res.stderr);
+  process.stdout.write(`${(res.lines || []).join('\n')}\n\n`);
+  process.stdout.write(`--- 嵌入 kimi 原生 status_line 单行效果（宿主只取 stdout 第一行） ---\n${res.line}\n`);
+}
+
+async function cmdWatch(args) {
+  const paths = resolvePaths();
+  const sessionDir = findLatestSessionDir(paths);
+  const columns = resolveColumns() || process.stdout.columns || 160;
+  const stdin = { model: 'K3.2 Flash', cwd: process.cwd(), gitBranch: null, permissionMode: 'yolo', planMode: false, contextTokens: 0, maxContextTokens: 1048576, sessionId: sessionDir ? path.basename(sessionDir) : 'watch', version: '2.10.2' };
+
+  for (let i = 0; i < 3 || !args.includes('--once'); i++) {
+    try {
+      const res = await renderOnceForView({ paths, stdin, sessionDir, columns });
+      process.stdout.write(`\x1b[H\x1b[2J${(res.lines || []).join('\n')}\n\n  \x1b[2mkimi-code-hud watch · 原版多行实时渲染 · Ctrl+C 退出\x1b[0m\n`);
+    } catch (err) {
+      if (process.env.KIMI_HUD_DEBUG) process.stderr.write(String(err?.message || err) + '\n');
+    }
+    if (args.includes('--once')) break;
+    await new Promise((r) => setTimeout(r, 1000));
   }
 }
 
@@ -440,7 +486,8 @@ async function main() {
 
 Usage:
   node hud.mjs                     Render the status line (reads JSON snapshot from stdin)
-  node hud.mjs --preview           Render sample output for expanded / compact / minimal presets
+  node hud.mjs --preview [--compact]  Show 1:1 multi-line claude-hud view + embedded single line
+  node hud.mjs --watch [--once]     Live multi-line 1:1 view (Ctrl+C to exit)
   node hud.mjs --doctor            Run diagnostics and test the permission cage
   node hud.mjs --preset <name>     Set layout preset: expanded | compact | minimal
   node hud.mjs --set k=v [...]     Update ~/.kimi-code-hud/config.json (e.g. usageValue=used language=zh)
@@ -451,6 +498,10 @@ Usage:
   }
   if (argv.includes('--preview')) {
     await cmdPreview(argv);
+    return;
+  }
+  if (argv.includes('--watch')) {
+    await cmdWatch(argv);
     return;
   }
   if (argv.includes('--doctor')) {

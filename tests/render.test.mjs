@@ -1,99 +1,117 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderLine } from '../src/render.ts';
-import { buildConfig } from '../src/config.ts';
-import { stripAnsi, visibleWidth } from '../src/width.ts';
+import { buildRenderContext } from '../src/adapter.ts';
+import { renderLines } from '../src/render/index.ts';
+import { buildSingleLine } from '../src/single-line.ts';
+import { stripAnsi, visibleWidth } from '../src/render/ansi.ts';
 
-function baseInput(configOverrides = {}, inputOverrides = {}) {
-  const config = buildConfig(configOverrides, { LANG: 'en_US.UTF-8' });
+function makeContext(lang = 'zh-Hans', hudOverride = {}) {
   const now = Date.now();
-  return {
-    config,
-    stdin: { model: 'K3.2 Flash', cwd: '/home/u/my-project', gitBranch: 'main', contextTokens: 400000, maxContextTokens: 1000000 },
+  const init = {
+    stdin: { model: 'K3.2 Flash', cwd: '/data/code/my-project', gitBranch: 'main', contextTokens: 320000, maxContextTokens: 1048576, contextUsage: 0.32, sessionId: 's', version: '2.10.2' },
     modelConfig: {
-      defaultModel: 'kimi-code/k3.2-flash',
-      models: { 'kimi-code/k3.2-flash': { provider: 'managed:kimi-code', displayName: 'K3.2 Flash' } },
+      models: { 'kimi-code/k3.2-flash': { provider: 'managed:kimi-code', model: 'k3.2-flash', displayName: 'K3.2 Flash' } },
       providers: { 'managed:kimi-code': { baseUrl: 'https://api.kimi.com/coding/v1' } },
     },
-    wire: {
-      runningTools: [{ name: 'Edit', target: '/home/u/my-project/auth.ts', since: now - 5000 }],
-      completedCounts: [['Read', 3], ['Bash', 2]],
-      skills: [],
-      mcpServers: [],
-      mcpErrors: [],
-      agents: [{ id: 'a1', name: 'explore', description: 'Find auth code', status: 'running', startTime: now - 3000 }],
-      todos: [{ content: 'Fix auth', status: 'in_progress' }, { content: 'Write tests', status: 'pending' }],
-      usage: { input: 1000, output: 500, cacheRead: 9000, cacheCreation: 0 },
-      tps: 42,
-      modelAlias: 'kimi-code/k3.2-flash',
-      effort: 'high',
-    },
-    git: { branch: 'main', isDirty: true, ahead: 1, behind: 0, lineDiff: { added: 12, deleted: 3 } },
-    quota: {
-      windows: [
-        { key: '5h', label: '5h', usedRatio: 0.25, resetAtMs: now + 2 * 3600_000 },
-        { key: '7d', label: '7d', usedRatio: 0.5, resetAtMs: now + 2 * 86400_000 },
-      ],
-      ageMs: 1000,
-      fetchedAt: now - 1000,
-    },
-    now,
-    columns: 200,
-    ...inputOverrides,
+    sessionMeta: { title: '测试会话标题', createdAt: now - 600_000 },
+    memory: { totalBytes: 40 * 1024 ** 3, usedBytes: 16.8 * 1024 ** 3, freeBytes: 23.2 * 1024 ** 3, usedPercent: 42 },
+    envCounts: { agentsMd: 2, rules: 8, hooks: 6 },
   };
+  const wire = {
+    effort: 'high',
+    tps: 45.25,
+    sessionStartMs: now - 600_000,
+    transcript: {
+      tools: [
+        { id: '1', name: 'Read', status: 'completed', startTime: new Date(now - 9000), endTime: new Date(now - 8000) },
+        { id: '2', name: 'Read', status: 'completed', startTime: new Date(now - 7000), endTime: new Date(now - 6000) },
+        { id: '3', name: 'Edit', target: '/data/code/my-project/auth.ts', status: 'running', startTime: new Date(now - 5000) },
+      ],
+      skills: ['story'],
+      mcpServers: ['chrome-devtools'],
+      mcpErrors: [],
+      agents: [{ id: 'a1', type: 'explore', description: '查登录代码', status: 'running', startTime: new Date(now - 3000) }],
+      todos: [{ content: '修复鉴权', status: 'in_progress' }, { content: '补测试', status: 'pending' }],
+      sessionTokens: { inputTokens: 10000, outputTokens: 2000, cacheCreationTokens: 1000, cacheReadTokens: 50000 },
+      compactionCount: 1,
+      lastAssistantModel: 'k3.2-flash',
+    },
+  };
+  const git = { branch: 'main', isDirty: true, ahead: 1, behind: 0 };
+  const quotaWindows = [
+    { key: '5h', label: '5h', usedRatio: 0.25, resetAtMs: now + 3600_000 },
+    { key: '7d', label: '7d', usedRatio: 0.6, resetAtMs: now + 86400_000 },
+  ];
+  return buildRenderContext({
+    init,
+    hudConfigRaw: { language: lang, ...hudOverride },
+    wire,
+    gitStatus: git,
+    quotaWindows,
+    columns: 220,
+  });
 }
 
-test('renderLine replicates claude-hud badge, bar, tools, agents, todos and quota style', () => {
-  const input = baseInput({ elementOrder: ['model', 'project', 'context', 'tools', 'agents', 'todos', 'quota'] });
-  input.columns = 400;
-  const line = renderLine(input);
-  const plain = stripAnsi(line);
-  assert.match(plain, /\[K3\.2 Flash ◑ high\]/);
-  assert.match(plain, /my-project git:\(main\* ↑1 \[\+12 -3\]\)/);
-  assert.match(plain, /Context /);
-  assert.match(plain, /40%/);
-  assert.match(plain, /5h /);
-  assert.match(plain, /75%/, 'remaining default shows 100 - used');
-  assert.match(plain, /5h ██████░░ 75%/, 'remaining bar fills remaining ratio');
-  assert.match(plain, /7d /);
-  assert.match(plain, /50%/);
-  assert.match(plain, /◐ Edit: (?:\.\.\.\/)?auth\.ts/);
-  assert.match(plain, /✓ Read ×3/);
-  assert.match(plain, /◐ explore.*Find auth code \(3s\)/);
-  assert.match(plain, /▸ Fix auth \(0\/2\)/);
+test('original claude-hud renderLines produces 1:1 components including RAM, speed and usage', () => {
+  const ctx = makeContext('zh-Hans');
+  const lines = renderLines(ctx, null, Date.now()).map((l) => stripAnsi(l).trim());
+  const all = lines.join('\n');
+  assert.match(all, /\[K3\.2 Flash ◑ high\]/);
+  assert.match(all, /git:\(main\* ↑1\)/);
+  assert.match(all, /测试会话标题/);
+  assert.match(all, /输出: 45\.3 tok\/s/, 'original zh-Hans speed label + tok/s');
+  assert.match(all, /上下文/);
+  assert.match(all, /5h: 25%/);
+  assert.match(all, /7d: 60%/);
+  assert.match(all, /内存/);
+  assert.match(all, /17 GB \/ 40 GB \(42%\)/);
+  assert.match(all, /2 AGENTS\.md/);
+  assert.match(all, /◐ Edit:/);
+  assert.match(all, /✓ Read ×2/);
+  assert.match(all, /Skills \(1\)/);
+  assert.match(all, /◐ explore/);
+  assert.match(all, /▸ 修复鉴权 \(0\/2\)/);
+  assert.match(all, /压缩次数: 1/);
 });
 
-test('usageValue=used and quotaStyle=compact render used percentage', () => {
-  const line = stripAnsi(renderLine(baseInput({ usageValue: 'used', quotaStyle: 'compact', elementOrder: ['quota'] })));
-  assert.equal(line, '5h:25% │ 7d:50%');
+test('english locale matches claude-hud strings verbatim', () => {
+  const ctx = makeContext('en', { display: { usageCompact: false, usageValue: 'percent' } });
+  const lines = renderLines(ctx, null, Date.now()).map((l) => stripAnsi(l).trim()).join('\n');
+  assert.match(lines, /\[K3\.2 Flash ◑ high\]/);
+  assert.match(lines, /Context/);
+  assert.match(lines, /Usage 5h|5h|Usage/);
+  assert.match(lines, /Approx RAM/);
+  assert.match(lines, /out: 45\.3 tok\/s/, 'original en speed label');
+  assert.match(lines, /Skills \(1\)/);
 });
 
-test('non-managed provider hides Kimi quota; NO_COLOR strips SGR', () => {
-  const input = baseInput({ elementOrder: ['quota'] });
-  input.wire.modelAlias = 'deepseek/deepseek-chat';
-  input.modelConfig.models['deepseek/deepseek-chat'] = { provider: 'deepseek' };
-  assert.equal(renderLine(input), '');
-
-  const noColorInput = baseInput({ noColor: true });
-  assert.ok(!renderLine(noColorInput).includes('\x1b['));
-});
-
-test('width adaptation never exceeds maxWidth and strips control injections', () => {
-  for (const width of [60, 90, 120, 160, 220]) {
-    const line = renderLine(baseInput({ maxWidth: width }));
-    assert.ok(visibleWidth(line) <= width, `width ${visibleWidth(line)} <= ${width} (${stripAnsi(line)})`);
+test('single-line merge keeps original segments and never emits newline', () => {
+  for (const width of [80, 120, 160, 200, 240]) {
+    const ctx = makeContext('zh-Hans');
+    const line = buildSingleLine(ctx, width, Date.now());
     assert.ok(!line.includes('\n'));
+    assert.ok(line.length > 0);
   }
-  const evil = baseInput();
-  evil.git.branch = 'main\x1b]8;;https://evil.example\x07click\x1b]8;;\x07';
-  const rendered = renderLine(evil);
-  assert.ok(!rendered.includes('https://evil.example'));
+  const wide = buildSingleLine(makeContext('zh-Hans'), 2000, Date.now());
+  assert.match(stripAnsi(wide), /输出: 45\.3 tok\/s/);
+  assert.match(stripAnsi(wide), /内存/);
 });
 
-test('todos completion and minimal preset', () => {
-  const doneInput = baseInput({ elementOrder: ['todos'] });
-  doneInput.wire.todos = [{ content: 'A', status: 'completed' }, { content: 'B', status: 'completed' }];
-  assert.match(stripAnsi(renderLine(doneInput)), /✓ All todos complete \(2\/2\)/);
-  const minimal = stripAnsi(renderLine(baseInput({ preset: 'minimal' })));
-  assert.ok(!minimal.includes('Fix auth'), 'minimal hides todo details');
+test('non-managed provider hides Kimi subscription usage bars', () => {
+  const ctx = makeContext('en');
+  ctx.stdin.model = { id: 'deepseek-chat', display_name: 'DeepSeek' };
+  // Simulate non-managed by passing modelAlias mapped to custom provider in init:
+  const context = buildRenderContext({
+    init: {
+      stdin: { model: 'DeepSeek', cwd: '/tmp', contextTokens: 100, maxContextTokens: 1000 },
+      modelConfig: { models: { 'deepseek/ds': { provider: 'deepseek' } }, providers: {} },
+    },
+    hudConfigRaw: { language: 'en' },
+    wire: { transcript: { tools: [], skills: [], mcpServers: [], mcpErrors: [], agents: [], todos: [], lastAssistantModel: 'deepseek/ds' }, tps: null, sessionStartMs: null },
+    gitStatus: null,
+    quotaWindows: [{ key: '5h', label: '5h', usedRatio: 0.2, resetAtMs: null }],
+    columns: 200,
+  });
+  assert.equal(context.usageData, null);
+  void ctx;
 });

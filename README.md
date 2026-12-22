@@ -3,165 +3,116 @@
 [![Test](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> Real-time statusline HUD plugin for **Kimi Code CLI (`kimi`)**, with claude-hud-style visuals, Kimi subscription quota tracking, and strict Node.js permission caging.
+> **1:1 full replica of claude-hud** for **Kimi Code CLI** — embeds the original claude-hud 0.22.0 renderers (memory/RAM, output speed, tools, subagents, todos, quotas, session info, tokens & cost, environment counts) inside a strict **Node.js permission cage**.
 
 English | [简体中文](./README_zh.md)
 
-Community link · [LINUX DO](https://linux.do/)
+## What "1:1 replica" means here
 
-`kimi-code-hud` brings the classic [claude-hud](https://github.com/jarrodwatts/claude-hud) look and feel (`[Model ◑ effort]`, context bar, `◐ Edit: auth.ts | ✓ Read ×3` tools, `◐ explore: ... (2s)` agents, `▸ todo (2/5)` progress, and remaining provider quotas) to Kimi Code's native `status_line` plugin mechanism. Its logic runs inside `node --permission` behind an import fence (`fence.mjs`), inspired by `agy-hud` and `claude-hud`.
+`kimi-code-hud` vendors and directly executes the original claude-hud 0.22.0 TypeScript renderers (`src/render/`, `src/i18n/`, `src/git.ts`, `src/stdin.ts`, `src/usage-pace.ts`, etc., MIT license):
 
-Kimi Code's `status_line.command` takes **the first line** of stdout and owns footer line 1 (line 2 is drawn by the host). The HUD therefore composes claude-hud's segments into one rich line and adapts density automatically to your terminal width.
+- **Original multi-line layout is byte-for-byte the claude-hud renderer output**: `lineLayout: 'expanded' | 'compact'`, `elementOrder`, `mergeGroups`, `wrapToWidth`, original ANSI colors/thresholds, and original i18n strings (`out: 45.3 tok/s`, `Approx RAM`, `✓ All todos complete (5/5)`, or the original `zh-Hans` equivalents).
+- **Kimi Code's native status slot is physically single-line**: in Kimi Code 2.10.2, `status_line.command` stdout is cut at the first `\n` (`stdout.split('\n')[0]`) and rendered as footer line 1 only (line 2 is drawn by the host as `context: ...`). So for the embedded status line, the plugin calls **the exact same original component functions** (`modelBadge`, `projectParts`, `contextLine`, `usageParts`, `memoryLine`, `speedPart`, `activityLine`, `costPart`, etc.) and packs their untouched original strings into one line by priority and width.
+- **Full unabridged 1:1 multi-line view**: run `node hud.mjs --preview` (prints both the original multi-line view and the embedded single line) or `node hud.mjs --watch` (live multi-line panel refreshing every second).
 
-## What It Looks Like
+## Default enabled elements
 
-Idle (captured from Kimi Code 2.10.2 with 200-column width):
+The default preset mirrors a fully-enabled claude-hud setup (`lineLayout: "expanded"`, `language: "zh-Hans"`):
+
+- Header cluster: `[Model ◑ effort]`, project dir, `git:(branch* ↑n ↓n)`, session title, `⏱ duration`, `Cost $...`, output speed `out: X.X tok/s`.
+- Bars: original context bar and usage windows (5h / 7d from Kimi's `/usages`), supporting original `usageCompact`, `usageValue: percent|remaining`, and all original `timeFormat` modes.
+- **System RAM**: original `Approx RAM` / `内存` bar + `used / total (percent)` (Linux `MemAvailable` from `/proc/meminfo`, `os` fallback elsewhere).
+- Environment counts: `N AGENTS.md`, `N rules`, `N MCPs`, `N hooks`, and failing MCP warnings.
+- Activity: original tools line, `Skills`, `MCPs`, per-agent original lines, and todo line.
+- Stats: original session token summary (with cache breakdown) and compaction count.
+
+Example embedded in Kimi's bottom status line (220 columns):
 
 ```text
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main) │ Context ░░░░░░░░░░ 0% │ 5h ████████ 100% (2h58m) │ 7d ████████ 100% (5d9h)
+[K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ 7d: 2% (5d 9h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
 ```
 
-Active (running Bash with command preview, completed tool counts, subagent with effort badge and timer, todo progress):
+## Requirements & Install
 
-```text
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main) │ Context █░░░░ 2% │ 5h ███████ 100% │ ◐ Bash: sleep 6 && echo step… | ✓ TodoList ×1 │ ▸ 执行任务一 (0/3)
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main) │ Context █░░░░ 2% │ 5h ███████ 100% │ ◐ Agent | ✓ Bash ×1 │ ◐ explore [◑ high]: List files (<1s)
-```
+- **Node.js `>= 22.18.0`** on `PATH` (native type-stripping and `node --permission`; zero npm runtime dependencies, no build step).
+- **Kimi Code CLI** (tested on `2.10.2`); run `/login` for subscription quotas.
 
-### Presets (`preset`)
-
-- **`expanded`** *(default)*: claude-hud `expanded` styling — `[Model ◑ effort]`, project + `git:(branch*) ↑↓ [+A -D]`, `Context` bar, remaining 5h/7d bars with reset countdowns, tool activity, running/recent agents, and todo progress.
-- **`compact`**: claude-hud `compact` session-line style — the `[Model]` + context bar cluster joined with ` | `-style compact quota labels (`5h: ...`), fewer tool slots.
-- **`minimal`**: short form (`Context` without bar, compact `5h:76%` quota labels) for narrow terminals.
-
-When the line exceeds the available columns, the HUD first tightens bars and hides countdowns and long descriptions (keeping **both 5h and 7d windows**), then drops lower-priority activity groups, and finally truncates cleanly without breaking ANSI colors.
-
-## Requirements
-
-- **Node.js `>= 22.18.0`** on `PATH` (native TypeScript type-stripping and `node --permission`; zero npm runtime dependencies, no build step).
-- **Kimi Code CLI** (tested on `2.10.2`).
-- A Kimi Code login (`/login`) for Kimi subscription quota. Quotas are hidden automatically when the active model belongs to a non-managed provider.
-
-## Install
-
-Inside the Kimi Code TUI, run:
+Inside Kimi Code TUI:
 
 ```text
 /plugins install https://github.com/yuwenlong/kimi-code-hud
 ```
 
-1. In the third-party trust prompt, press **`↓`** to select **Trust and install**, then press **Enter**.
-2. After installation finishes, **restart `kimi`** (or run `/reload-tui` and then `/new`).
-   - A `SessionStart` hook writes `[status_line].command` in `~/.kimi-code/tui.toml` pointing to the plugin's managed copy (`hooks/sync-status-line.mjs`).
-   - Kimi Code reads `tui.toml` at TUI startup, so the very first install needs a restart or `/reload-tui` before the custom line appears.
-   - On later sessions the hook self-heals the entry (for example after a plugin reinstall moves its directory). If you already configured your own `status_line.command` that does not reference `kimi-code-hud`, the hook leaves it alone.
+1. In the trust prompt press **`↓`** to select **Trust and install**, then **Enter**.
+2. **Restart `kimi`** (or run `/reload-tui`) after install.
+   - The `SessionStart` hook writes and self-heals `[status_line].command` in `~/.kimi-code/tui.toml`. Kimi reads `tui.toml` at startup, so first-time install needs one restart or `/reload-tui`.
+   - An unrelated custom `status_line.command` you already own is never overwritten.
 
-No `install.sh`, shell profile edits, or manual `npm install` are needed.
+No `install.sh`, shell rc edits, or `npm install` are required.
 
-### Toggle, disable and uninstall
+### Toggle / uninstall
 
-- **Disable from `/plugins`**: select `kimi-code-hud` in `/plugins` and press `Space` (or run `/plugins disable kimi-code-hud`). On its next frame (about 1s), the managed copy notices it is disabled, removes its `command` from `tui.toml`, and exits non-zero so Kimi falls back to its built-in footer immediately. Re-enable with `/plugins enable kimi-code-hud` and restart `kimi` or run `/reload-tui`.
-- **Disable for one session**: start Kimi with `KIMI_HUD_DISABLE=1 kimi` or `kimi-code-hud --off` via the CLI below.
-- **Uninstall**: run `/plugins remove kimi-code-hud`. If `command` still points to the removed path, Kimi automatically falls back to the built-in line.
+- Disable in `/plugins` with `Space` (or `/plugins disable kimi-code-hud`): within ~1s the managed copy removes its `command` from `tui.toml` and falls back to the built-in footer. Re-enable then restart `kimi` or run `/reload-tui`.
+- Temporary off: `KIMI_HUD_DISABLE=1 kimi`, or `node <pluginRoot>/hud.mjs --off` (`--on` to restore).
+- Uninstall: `/plugins remove kimi-code-hud`.
 
-## Kimi Subscription Quota
-
-- Fetches `GET <baseUrl>/usages` for `managed:kimi-code` using your OAuth token from `~/.kimi-code/credentials/`.
-- Supports both CN (`https://api.kimi.com/coding/v1`) and Global (`https://api.kimi.ai/coding/v1`) endpoints, resolved from `config.toml`.
-- **Security boundary**: the bearer token is only ever sent to `api.kimi.com` or `api.kimi.ai` over HTTPS. Custom or untrusted `base_url` hosts never receive your OAuth token and never trigger a quota request.
-- Default `usageValue: "remaining"` shows **remaining** percentage and fills the bar with the remaining ratio (full bar = full quota). Set `usageValue: "used"` for claude-hud's `Usage` semantics (bar fills with used ratio, colors shift brightBlue → brightMagenta → red at 75% / 90%).
-- Stale caches (>60s) dim; refresh runs in a detached background process with a cross-process lock and exponential backoff on network errors.
-
-## Configuration
-
-Settings live in **`~/.kimi-code-hud/config.json`** (override root with `KIMI_HUD_HOME`). The file is optional; missing or invalid keys fall back to defaults.
-
-### Layout & display options
-
-| Key | Values (default) | Description |
-|---|---|---|
-| `preset` (`lineLayout`) | `expanded` / `compact` / `minimal` (`expanded`) | Layout preset |
-| `elementOrder` | array of element keys | Elements to render and their order. Keys: `model, project, context, quota, tools, agents, todos, skills, mcp, speed, tokens`. When omitted, all default elements render. |
-| `usageValue` | `remaining` / `used` (`remaining`) | Show remaining quota or used percentage |
-| `quotaStyle` | `bar` / `percent` / `compact` (`bar`) | Quota rendering style |
-| `usageValue` thresholds | `usageWarningThreshold` (75), `usageCriticalThreshold` (90) | Used-percentage color thresholds |
-| `contextValue` | `percent` / `tokens` / `both` (`percent`) | Context value text |
-| `contextBarWidth` / `quotaBarWidth` | int (10 / 8) | Progress bar widths |
-| `contextWarningThreshold` / `contextCriticalThreshold` | int (70 / 85) | Context color thresholds (percent) |
-| `showResetCountdown` | bool (`true`) | Show `(2h58m)` next to quota |
-| `maxWidth` | int (`0`) | Hard line width cap; `0` uses terminal width |
-| `language` | `en` / `zh` / `auto` (`en`) | Labels such as `Context` / `上下文` |
-| `showPermissionBadge` | bool (`false`) | Append `[yolo]` / `[manual]` / `[auto]` / `[plan]` |
-| `showProject` | bool (`true`) | Show project directory name |
-| `pathLevels` | `1`..`10` or `"full"` (`1`) | Trailing path segments |
-| `gitShowLineDiff` | bool (`true`) | Show `[+A -D]` in git badge |
-| `toolsMaxVisible` / `toolsMaxRunning` | int | Completed tool kinds / running tools shown |
-| `agentsMaxVisible` | int (3) | Max agents shown (running first, then recent completions within 60s) |
-| `showSkills` / `showMcp` / `showSpeed` / `showTokens` | bool (`expanded` shows `skills`) | Extra activity segments |
-| `colors` | object | `model`, `project`, `git`, `gitBranch`, `context`, `usage`, `usageWarning`, `warning`, `critical`, `label`, `barFilled`, `barEmpty`. Values: `cyan`, `green`, `yellow`, `red`, `magenta`, `dim`, `brightBlue`, `brightMagenta`, `#rrggbb` hex, or 0–255 number. |
-| `noColor` | bool (`false`) | Disable ANSI colors (also honors `NO_COLOR`) |
-| `disabled` | bool (`false`) | Master switch |
-
-### Managing from terminal or slash commands
-
-Without installing any scripts, call `hud.mjs` directly with Node:
+## Preview, live multi-line panel and CLI
 
 ```bash
 NODE_HUD="$HOME/.kimi-code/plugins/managed/kimi-code-hud/hud.mjs"
-node "$NODE_HUD" --preview                 # render sample expanded / compact / minimal lines
-node "$NODE_HUD" --doctor                  # environment, tui.toml, quota endpoint, cage audit & timing
-node "$NODE_HUD" --preset compact          # write preset to config.json
-node "$NODE_HUD" --set usageValue=used quotaStyle=compact
-node "$NODE_HUD" --set elementOrder=model,project,context,quota,tools
-node "$NODE_HUD" --off                     # disable and strip command from tui.toml
-node "$NODE_HUD" --on                      # re-enable and restore tui.toml command
-node "$NODE_HUD" --refresh-quota           # force synchronous quota refresh
+
+node "$NODE_HUD" --preview                 # 1:1 multi-line claude-hud view + embedded single line
+node "$NODE_HUD" --preview --compact       # original compact layout
+node "$NODE_HUD" --watch                   # live 1:1 multi-line panel, 1s refresh (Ctrl+C to exit)
+node "$NODE_HUD" --doctor                  # diagnostics + permission cage timing/audit
+node "$NODE_HUD" --set lineLayout=compact
+node "$NODE_HUD" --set language=en
+node "$NODE_HUD" --set display.usageValue=remaining display.usageCompact=false
+node "$NODE_HUD" --set display.showCost=false display.showMemoryUsage=false
 ```
 
-Or use the plugin slash commands inside Kimi Code (after `/new` or `/reload`):
+Plugin slash commands (after `/new` or `/reload`): `/kimi-code-hud:doctor`, `/kimi-code-hud:config <request>`.
 
-- `/kimi-code-hud:doctor`
-- `/kimi-code-hud:config <what you want to change>`
+## Configuration
 
-### Environment variables
+File: `~/.kimi-code-hud/config.json` (override root via `KIMI_HUD_HOME`). The schema matches **claude-hud's original `HudConfig`** (`display.*`, `gitStatus.*`, `colors.*`, `language`, `lineLayout`, `elementOrder`, `mergeGroups`).
 
-| Variable | Effect |
-|---|---|
-| `KIMI_CODE_HOME` | Kimi Code data root (default `~/.kimi-code`) |
-| `KIMI_HUD_HOME` | HUD config, cache and session-cursor root (default `~/.kimi-code-hud`) |
-| `KIMI_HUD_DISABLE=1` | Skip rendering for this process/session |
-| `NO_COLOR` / `KIMI_HUD_NO_COLOR` | Disable colors |
-| `KIMI_HUD_FORCE_ASCII=1` / `KIMI_HUD_FORCE_UNICODE=1` | Force ASCII (`#`/`-` bars, `|` separators) or Unicode |
-| `KIMI_HUD_TIMEOUT_MS` | Cage wall budget in ms, clamped 60–290 (default `210`) |
-| `KIMI_HUD_DEBUG=1` | Print owner-side error stacks to stderr on failure |
+Selected options (defaults from the full preset):
 
-## Security Model
+| Key | Default | Notes |
+|---|---|---|
+| `lineLayout` | `expanded` | Original layouts: `expanded` / `compact` |
+| `language` | `zh-Hans` | `en`, `zh-Hans`, `zh-Hant`, `zh`, `zh-TW`, `pt-BR` |
+| `elementOrder` | original order | Original `ELEMENTS` keys (`project`, `context`, `usage`, `memory`, `environment`, `tools`, `skills`, `mcp`, `agents`, `todos`, `sessionTime`, `sessionTokens`, `cost`, `compactions`, etc.) |
+| `gitStatus.showDirty` / `showAheadBehind` / `showFileStats` | `true` / `true` / `false` | Original git badge flags |
+| `display.showMemoryUsage` | `true` | RAM bar + bytes |
+| `display.showSpeed` | `true` | Output speed (`out: X.X tok/s`) |
+| `display.showTools` / `showSkills` / `showMcp` / `showAgents` / `showTodos` | `true` | Original activity segments |
+| `display.usageValue` | `percent` | `percent` (used, claude-hud default) or `remaining` |
+| `display.usageCompact` | `true` | Original compact usage format; `false` gives the original bar + `Usage` label |
+| `display.showCost` | `true` | Local cost estimate using official API list prices |
+| `display.showSessionTokens` / `showCompactions` / `showCacheHitRate` / `showConfigCounts` | `true` | Stats and environment counts |
+| `display.customLine` / `customLinePosition` | `""` / `last` | Custom static text segment |
+| `colors` | original palette | Original color keys (`model`, `project`, `git`, `context`, `usage`, `barFilled`, `barEmpty`, ...) with named colors, `#rrggbb` or 0–255 |
 
-Rendering logic never runs in the owner process. Each frame `hud.mjs` spawns:
+Environment variables: `KIMI_CODE_HOME`, `KIMI_HUD_HOME`, `KIMI_HUD_DISABLE=1`, `KIMI_HUD_TIMEOUT_MS`, `KIMI_HUD_DEBUG=1`.
 
-```text
-node --permission \
-  --allow-fs-read=<fence.mjs> --allow-fs-read=<src/> \
-  --allow-fs-read=<sessionDir>/agents --allow-fs-read=<config.json> --allow-fs-read=<dataDir> \
-  --allow-fs-write=<dataDir> \
-  --disallow-code-generation-from-strings --import=fence.mjs src/main.ts
-```
+### Quota & cost notes
 
-- **Blocked by Node permissions**: spawning programs (`git`, `sh`, etc.), opening sockets, reading OAuth credentials, reading `config.toml` (which may contain `api_key`), reading other project files, and writing anywhere outside `<dataDir>` (including `tui.toml`).
-- **Closed by `fence.mjs`**: only `node:fs`, `node:path`, `node:url`, `node:crypto` and files under `src/` can be imported. `fetch`, `WebSocket`, `EventSource`, `navigator` are deleted; `process.getBuiltinModule` is wrapped with the same allow list; dangerous `process` methods are sealed.
-- **Capability side (`collector.mjs` + `runtime/`)**: performs `git` with timeouts and a 5-second disk cache (`GIT_OPTIONAL_LOCKS=0`), reads `config.toml` and returns a **secret-free** model/provider summary (never `api_key`), and reads the local quota cache (fetching over the network only in a separate detached refresher). Only this redacted data and probe answers enter the cage over JSON lines on fd 0/1.
-- **Output safety**: all model/tool text is stripped of escapes and bidi controls inside logic; the owner runs `terminalFilter` allowing only SGR color sequences before writing a single line.
+- Quotas come from official `GET /usages` (`used_ratio` and reset times). Bearer tokens are only ever sent to `api.kimi.com` or `api.kimi.ai` over HTTPS. Non-managed providers hide Kimi quotas.
+- Cost is a **local list-price estimate** from [Moonshot's public API pricing](https://platform.kimi.ai/docs/pricing/chat) (not a subscription charge). Unknown models omit the cost segment rather than guessing.
+
+## Security model
+
+- Each statusline frame spawns `node --permission --allow-fs-read=<granted paths> --allow-fs-write=<dataDir> --disallow-code-generation-from-strings --import=fence.mjs src/main.ts` with an outer-to-cage total wall budget capped at **275ms** (host deadline is 300ms).
+- Caged logic **cannot** spawn processes, open sockets, read OAuth credentials or `config.toml` (no `api_key` exposure), or write outside `dataDir`.
+- `fence.mjs` restricts imports to `node:fs`, `node:path`, `node:url`, `node:crypto`, and files inside `src/`, and removes `fetch`, `WebSocket` and other globals.
+- Only SGR color escapes pass the owner's `terminalFilter`, and only a single line reaches the host.
 
 ## Development
 
 ```bash
-npm test                  # node --test tests/*.test.mjs (19 tests: parsing, wire cursors, render, cage security, E2E)
-node hud.mjs --preview    # preview the three presets
-node hud.mjs --doctor     # diagnose install & test permission cage
+npm test
 ```
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the LOGIC / CAPABILITY boundary.
-
-## License
-
-MIT
+See [ARCHITECTURE.md](./ARCHITECTURE.md). License: MIT.

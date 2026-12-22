@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { atomicWriteFile } from './runtime/toml.mjs';
 import { summarizeModelConfig } from './runtime/config-toml.mjs';
+import { getMemoryUsage, readSessionMeta, computeEnvCounts } from './runtime/env-facts.mjs';
 import {
   readQuotaCache,
   shouldRefreshQuota,
@@ -170,6 +171,26 @@ export function scheduleQuotaRefresh(paths) {
   } catch {}
 }
 
+async function cachedGitSimple(cwd, paths, cacheField, args, ttlMs = 15_000) {
+  const cacheFile = path.join(paths.gitCacheDir, `${sha16(cwd || 'none')}.json`);
+  const now = Date.now();
+  const cached = readJson(cacheFile, null);
+  if (cached && typeof cached[`${cacheField}At`] === 'number' && now - cached[`${cacheField}At`] < ttlMs) {
+    return { stdout: cached[cacheField] ?? '' };
+  }
+  const stdout = await runGit(cwd, args, 500);
+  if (stdout === null) return typeof cached?.[cacheField] === 'string' ? { stdout: cached[cacheField] } : null;
+  try { atomicWriteFile(cacheFile, `${JSON.stringify({ ...cached, [cacheField]: stdout, [`${cacheField}At`]: now })}\n`, 0o600); } catch {}
+  return { stdout };
+}
+
+function parseGitHubRepo(remoteUrl) {
+  const s = String(remoteUrl || '').trim();
+  const m = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https?:\/\/github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(s);
+  if (!m) return null;
+  return { host: 'github.com', owner: m[1], name: m[2] };
+}
+
 export function createProbes({ stdin, paths, sessionDir }) {
   const cwd = typeof stdin?.cwd === 'string' ? stdin.cwd : null;
   const endpoint = resolveQuotaEndpointForPaths(paths);
@@ -183,7 +204,12 @@ export function createProbes({ stdin, paths, sessionDir }) {
           try {
             if (name === 'git.status') out[name] = await gitStatusProbe(cwd, paths);
             else if (name === 'git.numstat') out[name] = await gitNumstatProbe(cwd, paths);
-            else if (name === 'kimi.quota') {
+            else if (name === 'git.branch') out[name] = await cachedGitSimple(cwd, paths, 'branch', ['rev-parse', '--abbrev-ref', 'HEAD']);
+            else if (name === 'git.describe') out[name] = await cachedGitSimple(cwd, paths, 'describe', ['describe', '--tags', '--exact-match', 'HEAD']);
+            else if (name === 'git.repo') {
+              const res = await cachedGitSimple(cwd, paths, 'remoteUrl', ['config', '--get', 'remote.origin.url'], 60_000);
+              out[name] = parseGitHubRepo(res?.stdout);
+            } else if (name === 'kimi.quota') {
               let snap = readQuotaCache(paths, endpoint);
               if (shouldRefreshQuota(snap, paths)) {
                 if (!snap) {
@@ -219,10 +245,15 @@ export function buildInitPayload({ stdin, paths, sessionDir }) {
   try {
     hudConfigRaw = JSON.parse(fs.readFileSync(paths.configJson, 'utf8'));
   } catch {}
+  const safeStdin = stdin && typeof stdin === 'object' ? stdin : {};
+  const cwd = typeof safeStdin.cwd === 'string' ? safeStdin.cwd : null;
   return {
-    stdin: stdin && typeof stdin === 'object' ? stdin : {},
+    stdin: safeStdin,
     modelConfig,
     hudConfig: hudConfigRaw && typeof hudConfigRaw === 'object' ? hudConfigRaw : {},
+    memory: getMemoryUsage(),
+    sessionMeta: readSessionMeta(sessionDir),
+    envCounts: computeEnvCounts({ cwd, paths }),
     paths: {
       sessionDir: sessionDir || null,
       agentsDir: sessionDir ? path.join(sessionDir, 'agents') : null,

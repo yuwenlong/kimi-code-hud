@@ -40,3 +40,14 @@
   - 配额剩余条满格表示 100% 剩余，视觉直观。
 - GitHub URL 正式安装实测：在本机 kimi TUI 执行 `/plugins install https://github.com/yuwenlong/kimi-code-hud` 成功，自动从 `local-path` 迁移为 `source: "github"`、`originalSource: https://github.com/yuwenlong/kimi-code-hud`，重启后底部状态栏正常渲染。
 - CI 排错与修复：`--permission-audit` 为 Node 24 新增参数，Node 22 报 `bad option`；已改为 Node >=24 才跑权限审计，Node 22 使用 `--permission` 验证渲染与耗时；同时修复无 `config.toml` 环境下 `kimi-code/*` 模型预览配额被隐藏的问题。
+
+---
+
+## v0.2.0：claude-hud 1:1 完整复刻（内存、输出速率等全量元素）
+
+- 直接内嵌原版 claude-hud 0.22.0 纯渲染源码（`src/render/`、`src/i18n/`、`src/utils/`、`git.ts`、`stdin.ts`、`usage-pace.ts` 等），渲染逻辑原样运行。
+- `adapter.ts` 把 kimi 的 10 字段 stdin、wire.jsonl 聚合、`/usages` 配额、`/proc/meminfo` 内存、`state.json` 标题与 AGENTS.md/rules/hooks 计数映射成原版 `RenderContext`。
+- `--preview` / `--watch` 提供 100% 原版多行输出；嵌入 kimi status_line 用原版零件级函数按宽度装配单行（保留每个零件原版原文与颜色）。
+- 默认开启圣上本机 claude-hud 的全量开关（内存、输出速率 `输出: X tok/s`、紧凑配额、工具/Skills/MCP/子代理/待办、会话标题/时长、词元汇总、费用估算、压缩计数、环境计数、ahead/behind）。
+- 成本估算使用官方价格页刊例价（K3.2 Flash $0.30/$1.20 等），未收录型号失败关闭不显示费用。
+- 本机真机验证：RAM 条、`输出: 246.5 tok/s`、5h/7d 配额、工具计数、`✓ 全部完成 (2/2)` 在 kimi 2.10.2 底部实时更新。

@@ -1,80 +1,109 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import type { TodoItem, TodoStatus, WireSummary, RunningTool, AgentEntry } from './types.ts';
-import { displayLabel, sanitizeDisplayText } from './sanitize.ts';
-import { median } from './format.ts';
+import type { TodoItem, TodoStatus, ToolEntry, AgentEntry, TranscriptData, SessionTokenUsage } from './types.ts';
+import { displayLabel, sanitizeDisplayText } from './utils/sanitize.ts';
 
-const PARSER_VERSION = 1;
+
+const PARSER_VERSION = 2;
 const INITIAL_TAIL_BYTES = 2 * 1024 * 1024;
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const STALE_RUNNING_MS = 15 * 60_000;
+const MAX_KEPT_TOOLS = 1200;
 const MCP_NAME_RE = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/;
 
-interface RunningEntry {
-  name: string;
-  target?: string;
-  since: number;
-}
-
-interface SubagentState {
+interface StoredTool {
   id: string;
   name: string;
-  description?: string;
-  model?: string;
-  effort?: string;
-  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  target?: string;
+  status: 'running' | 'completed' | 'error';
   startTime: number;
   endTime?: number;
-  lastTool?: string;
+}
+
+interface StoredAgent {
+  id: string;
+  type: string;
+  model?: string;
+  description?: string;
+  effort?: string;
+  status: 'running' | 'completed';
+  startTime: number;
+  endTime?: number;
+  background?: boolean;
 }
 
 interface PersistedState {
   version: number;
   offsets: Record<string, number>;
-  completed: Record<string, number>;
-  running: Record<string, RunningEntry>;
+  tools: StoredTool[];
+  runningIndex: Record<string, number>;
   skills: string[];
-  mcpServers: Record<string, number>;
-  mcpKnown: string[];
+  mcpServers: string[];
   mcpErrors: string[];
-  subagents: Record<string, SubagentState>;
+  agents: StoredAgent[];
   subagentByToolCall: Record<string, string>;
   todos: TodoItem[];
-  usage: { input: number; output: number; cacheRead: number; cacheCreation: number };
-  errorCount: number;
-  speeds: number[];
-  modelAlias?: string;
+  sessionTokens: SessionTokenUsage;
+  turnTokens: SessionTokenUsage;
+  lastTurnTokens: SessionTokenUsage | null;
+  turnActive: boolean;
+  compactionCount: number;
+  sessionStart?: number;
+  lastAssistantResponseAt?: number;
+  contextTokens?: number;
+  lastAssistantModel?: string;
   effort?: string;
-  activeTurnSince: number | null;
+  speeds: number[];
+}
+
+const zeroUsage = (): SessionTokenUsage => ({ inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 });
+
+function median(values: number[]): number | null {
+  const clean = values.filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  if (!clean.length) return null;
+  const mid = Math.floor(clean.length / 2);
+  return clean.length % 2 ? clean[mid] : (clean[mid - 1] + clean[mid]) / 2;
 }
 
 export function createInitialState(): PersistedState {
   return {
     version: PARSER_VERSION,
     offsets: {},
-    completed: {},
-    running: {},
+    tools: [],
+    runningIndex: {},
     skills: [],
-    mcpServers: {},
-    mcpKnown: [],
+    mcpServers: [],
     mcpErrors: [],
-    subagents: {},
+    agents: [],
     subagentByToolCall: {},
     todos: [],
-    usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 },
-    errorCount: 0,
+    sessionTokens: zeroUsage(),
+    turnTokens: zeroUsage(),
+    lastTurnTokens: null,
+    turnActive: false,
+    compactionCount: 0,
     speeds: [],
-    activeTurnSince: null,
   };
 }
 
 function loadState(file: string): PersistedState {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (raw && raw.version === PARSER_VERSION && typeof raw.offsets === 'object') {
+    if (raw && raw.version === PARSER_VERSION && Array.isArray(raw.tools)) {
       const base = createInitialState();
-      return { ...base, ...raw, usage: { ...base.usage, ...(raw.usage || {}) } };
+      const merged: PersistedState = {
+        ...base,
+        ...raw,
+        sessionTokens: { ...base.sessionTokens, ...(raw.sessionTokens || {}) },
+        turnTokens: { ...base.turnTokens, ...(raw.turnTokens || {}) },
+      };
+      // Rebuild runningIndex from tools array so stale indices never point at wrong entries.
+      merged.runningIndex = {};
+      merged.tools.forEach((t, idx) => {
+        if (t.status === 'running') merged.runningIndex[t.id] = idx;
+      });
+      return merged;
     }
   } catch {}
   return createInitialState();
@@ -131,7 +160,6 @@ function mcpServerOf(toolName: string): string | null {
   return parts.length >= 3 ? parts[1] : null;
 }
 
-/** Extract a short human target for a tool call, claude-hud style. */
 export function toolTarget(toolName: string, args: unknown, display: unknown): string | undefined {
   const a = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
   const d = display && typeof display === 'object' ? (display as Record<string, unknown>) : {};
@@ -146,78 +174,94 @@ export function toolTarget(toolName: string, args: unknown, display: unknown): s
     case 'Grep':
       return sanitizeDisplayText(a.pattern ?? a.query ?? d.query) || undefined;
     case 'Skill':
-      return displayLabel(a.skill ?? d.skill_name, 32) || undefined;
-    case 'Bash': {
-      const cmd = sanitizeDisplayText(a.command ?? d.command);
-      if (!cmd) return undefined;
-      return cmd.length > 32 ? `${cmd.slice(0, 32)}...` : cmd;
-    }
+      return displayLabel(a.skill ?? d.skill_name, 64) || undefined;
+    case 'Bash':
+      return sanitizeDisplayText(a.command ?? d.command) || undefined;
     case 'FetchURL':
     case 'WebFetch':
-      return sanitizeDisplayText(a.url ?? d.url).slice(0, 40) || undefined;
+      return sanitizeDisplayText(a.url ?? d.url).slice(0, 80) || undefined;
     case 'WebSearch':
-      return displayLabel(a.query, 32) || undefined;
+      return displayLabel(a.query, 64) || undefined;
     default:
       return undefined;
   }
 }
 
-function processLoopEvent(
-  state: PersistedState,
-  ev: Record<string, unknown>,
-  t: number,
-  now: number,
-  agentName: string,
-): void {
+function rebuildRunningIndex(state: PersistedState): void {
+  state.runningIndex = {};
+  state.tools.forEach((t, idx) => {
+    if (t.status === 'running') state.runningIndex[t.id] = idx;
+  });
+}
+
+function processLoopEvent(state: PersistedState, ev: Record<string, unknown>, t: number, now: number, agentName: string): void {
   const type = ev.type;
   if (type === 'tool.call') {
     const name = sanitizeDisplayText(ev.name) || 'tool';
-    if (agentName !== 'main') {
-      if (state.subagents[agentName]) state.subagents[agentName].lastTool = name;
-      const server = mcpServerOf(name);
-      if (server) state.mcpServers[server] = (state.mcpServers[server] || 0) + 1;
-      return;
-    }
-    const toolCallId = typeof ev.toolCallId === 'string' ? ev.toolCallId : '';
+    if (agentName !== 'main') return;
+    const toolCallId = typeof ev.toolCallId === 'string' && ev.toolCallId ? ev.toolCallId : `idx-${state.tools.length}-${t}`;
     const target = toolTarget(name, ev.args, ev.display);
-    if (toolCallId) state.running[toolCallId] = { name, ...(target ? { target } : {}), since: t || now };
-
+    if (state.runningIndex[toolCallId] === undefined) {
+      state.runningIndex[toolCallId] = state.tools.length;
+      state.tools.push({
+        id: toolCallId,
+        name,
+        ...(target ? { target } : {}),
+        status: 'running',
+        startTime: t || now,
+      });
+    }
     if (name === 'TodoList' || name === 'TodoWrite') {
-      const todos = parseTodos((ev.args as Record<string, unknown> | undefined)?.todos ?? (ev.args as Record<string, unknown> | undefined)?.items);
+      const args = ev.args as Record<string, unknown> | undefined;
+      const todos = parseTodos(args?.todos ?? args?.items);
       if (todos) state.todos = todos;
     } else if (name === 'Skill') {
-      const skill = displayLabel((ev.args as Record<string, unknown> | undefined)?.skill, 48);
+      const skill = displayLabel((ev.args as Record<string, unknown> | undefined)?.skill, 64);
       if (skill && !state.skills.includes(skill)) state.skills.push(skill);
-      if (state.skills.length > 32) state.skills = state.skills.slice(-32);
     }
-
     const server = mcpServerOf(name);
-    if (server) state.mcpServers[server] = (state.mcpServers[server] || 0) + 1;
+    if (server && !state.mcpServers.includes(server)) state.mcpServers.push(server);
     return;
   }
 
   if (type === 'tool.result') {
     const toolCallId = typeof ev.toolCallId === 'string' ? ev.toolCallId : '';
-    if (agentName === 'main') {
-      const entry = toolCallId ? state.running[toolCallId] : undefined;
+    if (agentName === 'main' && toolCallId && state.runningIndex[toolCallId] !== undefined) {
+      const idx = state.runningIndex[toolCallId];
+      const entry = state.tools[idx];
+      const res = ev.result as { isError?: unknown } | undefined;
       if (entry) {
-        delete state.running[toolCallId];
-        if (entry.name !== 'Agent') state.completed[entry.name] = (state.completed[entry.name] || 0) + 1;
-        const res = ev.result as { isError?: unknown } | undefined;
-        if (res?.isError === true) {
-          state.errorCount = (state.errorCount || 0) + 1;
-          const server = mcpServerOf(entry.name);
-          if (server && !state.mcpErrors.includes(server)) state.mcpErrors.push(server);
+        entry.status = res?.isError === true ? 'error' : 'completed';
+        entry.endTime = t || now;
+      }
+      delete state.runningIndex[toolCallId];
+      if (res?.isError === true && entry) {
+        const server = mcpServerOf(entry.name);
+        if (server && !state.mcpErrors.includes(server)) state.mcpErrors.push(server);
+      } else if (entry) {
+        const server = mcpServerOf(entry.name);
+        if (server) state.mcpErrors = state.mcpErrors.filter((s) => s !== server);
+      }
+      // Compact completed prefix occasionally so arrays stay bounded without losing running indices.
+      if (state.tools.length > MAX_KEPT_TOOLS) {
+        const nonRunning = state.tools.filter((item) => item.status !== 'running');
+        const dropCount = nonRunning.length - Math.floor(MAX_KEPT_TOOLS * 0.8);
+        if (dropCount > 0) {
+          const dropSet = new Set(nonRunning.slice(0, dropCount));
+          state.tools = state.tools.filter((item) => item.status === 'running' || !dropSet.has(item));
+          rebuildRunningIndex(state);
         }
       }
     }
+    // Parent Agent tool completion also resolves the subagent if mirror events were missed.
     if (toolCallId && state.subagentByToolCall[toolCallId]) {
       const subId = state.subagentByToolCall[toolCallId];
-      const sub = state.subagents[subId];
+      const sub = state.agents.find((a) => a.id === subId);
+      const res = ev.result as { isError?: unknown } | undefined;
       if (sub && sub.status === 'running') {
-        const res = ev.result as { isError?: unknown } | undefined;
-        sub.status = res?.isError === true ? 'failed' : 'completed';
+        sub.status = 'completed';
         sub.endTime = t || now;
+        void res;
       }
       delete state.subagentByToolCall[toolCallId];
     }
@@ -228,6 +272,12 @@ function processLoopEvent(
     const usage = ev.usage as Record<string, unknown> | undefined;
     const output = num(usage?.output);
     const streamMs = num(ev.llmStreamDurationMs);
+    const ctxTokens = num(usage?.inputOther) + num(usage?.inputCacheRead) + num(usage?.inputCacheCreation);
+    if (agentName === 'main' && ctxTokens > 0) state.contextTokens = ctxTokens;
+    if (agentName === 'main') {
+      state.lastAssistantResponseAt = t;
+      if (typeof ev.model === 'string' && ev.model) state.lastAssistantModel = ev.model;
+    }
     if (output > 0 && streamMs >= 250) {
       const tps = output / (streamMs / 1000);
       if (tps > 0 && tps <= 1000) {
@@ -238,28 +288,43 @@ function processLoopEvent(
   }
 }
 
-/** Exported for direct unit testing of record folding. */
+/** Exported for unit testing of record folding. */
 export function foldRecord(state: PersistedState, row: Record<string, unknown>, agentName: string, now: number): void {
   const type = row.type;
   const t = typeof row.time === 'number' && Number.isFinite(row.time) ? row.time : now;
 
+  if (type === 'metadata') {
+    if (typeof row.created_at === 'number') state.sessionStart ??= row.created_at;
+    return;
+  }
   if (type === 'profile.bind') {
-    if (typeof row.modelAlias === 'string' && row.modelAlias) state.modelAlias = row.modelAlias;
+    if (typeof row.modelAlias === 'string' && row.modelAlias) state.lastAssistantModel = row.modelAlias;
     if (typeof row.thinkingEffort === 'string' && row.thinkingEffort) state.effort = row.thinkingEffort;
+    if (state.sessionStart === undefined) state.sessionStart = t;
     return;
   }
   if (type === 'config.update') {
     if (typeof row.thinkingEffort === 'string' && row.thinkingEffort) state.effort = row.thinkingEffort;
-    if (typeof row.modelAlias === 'string' && row.modelAlias) state.modelAlias = row.modelAlias;
     return;
   }
   if (type === 'turn.prompt') {
     const origin = row.origin as { kind?: string } | undefined;
-    if (!origin || origin.kind === 'user') state.activeTurnSince = t;
+    if (agentName === 'main' && (!origin || origin.kind === 'user')) {
+      if (state.turnActive) state.lastTurnTokens = state.turnTokens;
+      state.turnTokens = zeroUsage();
+      state.turnActive = true;
+    }
     return;
   }
   if (type === 'turn.ended') {
-    if (agentName === 'main') state.activeTurnSince = null;
+    if (agentName === 'main') {
+      state.lastTurnTokens = state.turnTokens;
+      state.lastAssistantResponseAt = t;
+    }
+    return;
+  }
+  if (type === 'context.apply_compaction') {
+    if (agentName === 'main') state.compactionCount += 1;
     return;
   }
   if (type === 'context.append_loop_event') {
@@ -271,15 +336,25 @@ export function foldRecord(state: PersistedState, row: Record<string, unknown>, 
     if (row.usageScope === 'prediction') return;
     const u = row.usage as Record<string, unknown> | undefined;
     if (u) {
-      state.usage.input += num(u.inputOther ?? u.inputTokens);
-      state.usage.output += num(u.output ?? u.outputTokens);
-      state.usage.cacheRead += num(u.inputCacheRead ?? u.cacheReadInputTokens);
-      state.usage.cacheCreation += num(u.inputCacheCreation ?? u.cacheCreationInputTokens);
+      const input = num(u.inputOther ?? u.inputTokens);
+      const output = num(u.output ?? u.outputTokens);
+      const cacheCreation = num(u.inputCacheCreation ?? u.cacheCreationInputTokens);
+      const cacheRead = num(u.inputCacheRead ?? u.cacheReadInputTokens);
+      state.sessionTokens.inputTokens += input;
+      state.sessionTokens.outputTokens += output;
+      state.sessionTokens.cacheCreationTokens += cacheCreation;
+      state.sessionTokens.cacheReadTokens += cacheRead;
+      if (agentName === 'main') {
+        state.turnTokens.inputTokens += input;
+        state.turnTokens.outputTokens += output;
+        state.turnTokens.cacheCreationTokens += cacheCreation;
+        state.turnTokens.cacheReadTokens += cacheRead;
+      }
     }
     return;
   }
   if (type === 'tools.update_store') {
-    if (row.key === 'todo') {
+    if (row.key === 'todo' && agentName === 'main') {
       const todos = parseTodos(row.value);
       if (todos) state.todos = todos;
     }
@@ -288,16 +363,19 @@ export function foldRecord(state: PersistedState, row: Record<string, unknown>, 
   if (type === 'subagent.spawned') {
     const id = typeof row.subagentId === 'string' ? row.subagentId : '';
     if (!id) return;
-    const prev = state.subagents[id];
-    state.subagents[id] = {
+    const prev = state.agents.find((a) => a.id === id);
+    const next: StoredAgent = {
       id,
-      name: displayLabel(row.subagentName, 32) || prev?.name || 'agent',
-      description: displayLabel(row.description, 80) || prev?.description,
+      type: displayLabel(row.subagentName, 64) || prev?.type || 'agent',
+      description: displayLabel(row.description, 120) || prev?.description,
       model: typeof row.model === 'string' ? row.model : prev?.model,
       effort: typeof row.thinkingEffort === 'string' ? row.thinkingEffort : prev?.effort,
-      status: prev?.status === 'running' ? 'running' : 'running',
+      status: 'running',
       startTime: prev?.startTime ?? t,
+      ...(typeof row.runInBackground === 'boolean' ? { background: row.runInBackground } : {}),
     };
+    if (prev) state.agents[state.agents.indexOf(prev)] = next;
+    else state.agents.push(next);
     if (typeof row.parentToolCallId === 'string' && row.parentToolCallId) {
       state.subagentByToolCall[row.parentToolCallId] = id;
     }
@@ -305,9 +383,8 @@ export function foldRecord(state: PersistedState, row: Record<string, unknown>, 
   }
   if (type === 'subagent.started') {
     const id = typeof row.subagentId === 'string' ? row.subagentId : '';
-    const sub = id ? state.subagents[id] : undefined;
+    const sub = state.agents.find((a) => a.id === id);
     if (sub && sub.status !== 'running') {
-      // Resumed or restarted run of the same subagent id.
       sub.status = 'running';
       delete sub.endTime;
     }
@@ -315,25 +392,25 @@ export function foldRecord(state: PersistedState, row: Record<string, unknown>, 
   }
   if (type === 'subagent.completed' || type === 'subagent.failed' || type === 'subagent.cancelled') {
     const id = typeof row.subagentId === 'string' ? row.subagentId : '';
-    const sub = id ? state.subagents[id] : undefined;
+    const sub = id ? state.agents.find((a) => a.id === id) : undefined;
     if (sub) {
-      sub.status = type === 'subagent.completed' ? 'completed' : type === 'subagent.failed' ? 'failed' : 'cancelled';
+      sub.status = 'completed';
       sub.endTime = t;
     }
     return;
   }
   if (type === 'mcp.tools_discovered') {
-    const server = displayLabel(row.serverName, 48);
-    if (server && !state.mcpKnown.includes(server)) state.mcpKnown.push(server);
+    const server = displayLabel(row.serverName, 64);
+    if (server && !state.mcpServers.includes(server)) state.mcpServers.push(server);
     return;
   }
   if (type === 'mcp.server_failed') {
-    const server = displayLabel(row.serverName, 48);
+    const server = displayLabel(row.serverName, 64);
     if (server && !state.mcpErrors.includes(server)) state.mcpErrors.push(server);
     return;
   }
   if (type === 'mcp.server_failure_resolved') {
-    const server = displayLabel(row.serverName, 48);
+    const server = displayLabel(row.serverName, 64);
     if (server) state.mcpErrors = state.mcpErrors.filter((s) => s !== server);
   }
 }
@@ -370,8 +447,7 @@ function readWireFileIncremental(state: PersistedState, wirePath: string, agentN
     return;
   }
 
-  // If we jumped into the middle of the file, drop the partial first line.
-  if (start > offset || (offset === 0 && start > 0)) {
+  if (start > offset) {
     const firstNl = buf.indexOf(0x0a);
     if (firstNl === -1) {
       state.offsets[agentName] = size;
@@ -395,86 +471,84 @@ function readWireFileIncremental(state: PersistedState, wirePath: string, agentN
   }
 }
 
-function emptySummary(): WireSummary {
-  return {
-    runningTools: [],
-    completedCounts: [],
-    errorCount: 0,
-    skills: [],
-    mcpServers: [],
-    mcpErrors: [],
-    mcpCalls: 0,
-    agents: [],
-    todos: [],
-    usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 },
-    tps: null,
-    activeTurnSince: null,
-  };
+export interface WireResult {
+  transcript: TranscriptData;
+  effort?: string;
+  tps: number | null;
+  sessionStartMs: number | null;
 }
 
-/** Incrementally read all agent wire journals of a session and persist cursors in dataDir. */
-export function collectWireSummary(
+export function collectWireResult(
   agentsDir: string | null,
   dataDir: string,
   sessionKey: string,
   now = Date.now(),
-): WireSummary {
-  if (!agentsDir || !dataDir) return emptySummary();
-  const hash = crypto.createHash('sha256').update(sessionKey || agentsDir).digest('hex').slice(0, 16);
+  fallbackCreatedAtMs?: number | null,
+): WireResult {
+  const hash = crypto.createHash('sha256').update(sessionKey || agentsDir || 'none').digest('hex').slice(0, 16);
   const stateFile = path.join(dataDir, 'sessions', `s-${hash}.json`);
   const state = loadState(stateFile);
 
-  let entries: fs.Dirent[] = [];
-  try {
-    entries = fs.readdirSync(agentsDir, { withFileTypes: true });
-  } catch {}
+  if (agentsDir) {
+    let entries: fs.Dirent[] = [];
+    try { entries = fs.readdirSync(agentsDir, { withFileTypes: true }); } catch {}
+    entries.sort((a, b) => (a.name === 'main' ? -1 : b.name === 'main' ? 1 : 0));
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      readWireFileIncremental(state, path.join(agentsDir, ent.name, 'wire.jsonl'), ent.name, now);
+    }
 
-  // Main wire first so subagent.spawned is registered before reading subagent journals.
-  entries.sort((a, b) => (a.name === 'main' ? -1 : b.name === 'main' ? 1 : 0));
-  for (const ent of entries) {
-    if (!ent.isDirectory()) continue;
-    readWireFileIncremental(state, path.join(agentsDir, ent.name, 'wire.jsonl'), ent.name, now);
+    for (const idx of Object.values(state.runningIndex)) {
+      const item = state.tools[idx];
+      if (item && now - item.startTime > STALE_RUNNING_MS) {
+        item.status = 'completed';
+        item.endTime = now;
+      }
+    }
+    rebuildRunningIndex(state);
   }
-
-  // Expire stale running tools left behind by crashed turns.
-  for (const [id, entry] of Object.entries(state.running)) {
-    if (now - entry.since > STALE_RUNNING_MS) delete state.running[id];
-  }
-
   saveState(stateFile, state);
 
-  const runningTools: RunningTool[] = Object.values(state.running).map((r) => ({
-    name: r.name,
-    ...(r.target ? { target: r.target } : {}),
-    since: r.since,
+  const tools: ToolEntry[] = state.tools.map((t) => ({
+    id: t.id,
+    name: t.name,
+    ...(t.target ? { target: t.target } : {}),
+    status: t.status,
+    startTime: new Date(t.startTime),
+    ...(t.endTime !== undefined ? { endTime: new Date(t.endTime) } : {}),
   }));
-  const completedCounts = Object.entries(state.completed).sort((a, b) => b[1] - a[1]);
-  const mcpServers = Array.from(new Set([...state.mcpKnown, ...Object.keys(state.mcpServers)]));
+  const agents: AgentEntry[] = state.agents.map((a) => ({
+    id: a.id,
+    type: a.type,
+    ...(a.model ? { model: a.model } : {}),
+    ...(a.description ? { description: a.description } : {}),
+    ...(a.effort ? { effort: a.effort } : {}),
+    status: a.status,
+    startTime: new Date(a.startTime),
+    ...(a.endTime !== undefined ? { endTime: new Date(a.endTime) } : {}),
+  }));
+
+  const startMs = fallbackCreatedAtMs ?? state.sessionStart ?? null;
+  const transcript: TranscriptData = {
+    tools,
+    skills: state.skills,
+    mcpServers: state.mcpServers,
+    mcpErrors: state.mcpErrors,
+    agents,
+    todos: state.todos,
+    sessionTokens: state.sessionTokens,
+    compactionCount: state.compactionCount,
+    ...(startMs ? { sessionStart: new Date(startMs) } : {}),
+    ...(state.lastAssistantResponseAt !== undefined ? { lastAssistantResponseAt: new Date(state.lastAssistantResponseAt) } : {}),
+    ...(state.lastTurnTokens && (state.lastTurnTokens.inputTokens + state.lastTurnTokens.outputTokens) > 0 ? { lastTurnTokens: state.lastTurnTokens } : {}),
+    ...(state.contextTokens !== undefined ? { contextTokens: state.contextTokens } : {}),
+    ...(state.lastAssistantModel ? { lastAssistantModel: state.lastAssistantModel } : {}),
+  };
 
   return {
-    runningTools,
-    completedCounts,
-    errorCount: state.errorCount || 0,
-    skills: state.skills,
-    mcpServers,
-    mcpErrors: state.mcpErrors,
-    mcpCalls: Object.values(state.mcpServers).reduce((a, b) => a + b, 0),
-    agents: Object.values(state.subagents).map((s): AgentEntry => ({
-      id: s.id,
-      name: s.name,
-      ...(s.description ? { description: s.description } : {}),
-      ...(s.model ? { model: s.model } : {}),
-      ...(s.effort ? { effort: s.effort } : {}),
-      status: s.status,
-      startTime: s.startTime,
-      ...(s.endTime !== undefined ? { endTime: s.endTime } : {}),
-      ...(s.lastTool ? { lastTool: s.lastTool } : {}),
-    })),
-    todos: state.todos,
-    usage: state.usage,
-    tps: median(state.speeds.slice(-5)),
-    ...(state.modelAlias ? { modelAlias: state.modelAlias } : {}),
+    transcript,
     ...(state.effort ? { effort: state.effort } : {}),
-    activeTurnSince: state.activeTurnSince,
+    tps: median(state.speeds.slice(-5)),
+    sessionStartMs: startMs,
   };
 }

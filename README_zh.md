@@ -3,165 +3,144 @@
 [![Test](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> 专为 **Kimi Code CLI (`kimi`)** 打造的实时状态栏 HUD 插件：**复刻 claude-hud 经典视觉**，追踪 Kimi 订阅剩余额度，运行逻辑全程置于 **Node.js 权限笼**内。
+> **claude-hud 1:1 完整复刻**的 **Kimi Code CLI** 状态栏与多行实时面板：内嵌原版 claude-hud 0.22.0 渲染源码（内存、输出速率、工具、子代理、待办、配额、会话信息、Token 与成本、环境计数全部保留），并配有 **Node.js 权限笼** 保护渲染逻辑。
 
 [English](./README.md) | 简体中文
 
-社区链接 · [LINUX DO](https://linux.do/)
+## 1:1 复刻说明（重要）
 
-`kimi-code-hud` 将 [claude-hud](https://github.com/jarrodwatts/claude-hud) 的标志性外观（`[模型 ◑ 思考强度]`、上下文条、`◐ Edit: auth.ts | ✓ Read ×3` 工具活动、`◐ explore: ... (2s)` 子代理计时、`▸ 待办 (2/5)` 进度与剩余配额）带到 Kimi Code 原生的 `status_line` 机制中。架构参考 `agy-hud` 与 `claude-hud` 的权限笼设计：所有渲染逻辑都在 `node --permission` 与导入围栏 `fence.mjs` 内运行。
+本插件**直接内嵌并原样调用** [claude-hud 0.22.0](https://github.com/jarrodwatts/claude-hud) 的原版 TypeScript 渲染器（`src/render/`、`src/i18n/`、`src/git.ts`、`src/stdin.ts`、`src/usage-pace.ts` 等，MIT 许可）：
 
-Kimi Code 宿主只取 `status_line.command` 标准输出的**第一行**作为底部行 1（行 2 由宿主固定绘制上下文与快捷键提示）。因此本插件把 claude-hud 的经典分段浓缩进**一行高密度状态栏**，并随终端宽度自动调整信息密度。
+- **原版多行排版**（`expanded` / `compact` 布局、`elementOrder` 排序、`mergeGroups` 合并、行内折行 `wrapToWidth`、原版 ANSI 配色与阈值、原版 i18n 中英文案如 `输出: 45.3 tok/s`、`内存 ...`、`✓ 全部完成 (2/2)` 等）**1:1 原样输出**。
+- **Kimi 原生底部状态栏的物理限制**：Kimi Code 2.10.2 宿主对 `tui.toml` 的 `status_line.command` **只取 stdout 的第一行**绘制底部行 1（行 2 固定由宿主绘制 `context: ...`，见宿主 `FooterComponent.render`）。因此嵌入 kimi 底部时，插件调用**同一批原版组件渲染函数**（`modelBadge`、`projectParts`、`contextLine`、`usageParts`、`memoryLine`、`speedPart`、`activityLine`、`costPart` 等），把每个原版零件按优先级与宽度择优装入一行——**每个保留零件的文字与颜色仍是原版原文**，仅为适配单行宽度而省略部分零件。
+- **想看完整无删减的 1:1 原版多行面板**：在终端运行 `node hud.mjs --preview`（同时展示原版多行和嵌入单行）或 `node hud.mjs --watch`（每秒实时刷新原版多行，跟随当前最新活跃会话）。
 
-## 实际效果
+## 默认开启的元素（对齐全量开启的 claude-hud）
 
-空闲时（Kimi Code 2.10.2 真机截图文本，200 列宽）：
+默认配置对齐 claude-hud 全量开启的外观（`lineLayout: "expanded"`、`language: "zh-Hans"`、开启各主要组件）：
+
+- 行首簇：`[模型 ◑ 强度]`（如 `[K3.2 Flash ◑ high]`）、项目目录、`git:(分支* ↑ahead ↓behind)`、会话标题、`⏱ 时长`、`费用 $...`、`输出: X.X tok/s`（输出速率）。
+- 用量条：原版 `Context` 进度条与 token 明细阈值逻辑，以及 Kimi 订阅配额（5h / 7d 窗口，支持原版 `usageCompact`、`usageValue: percent|remaining`、`(resets in ...)` 或原版时间格式）。
+- **内存**：原版 `内存` / `Approx RAM` 标签 + 进度条 + `已用 GB / 总量 GB (百分比)`（Linux 读 `/proc/meminfo` 的 `MemAvailable` 口径，其他平台用 Node `os` 数据）。
+- 环境计数：`N AGENTS.md`、`N rules/规则`、`N MCPs`、`N hooks/钩子` 以及 MCP 失败告警 `⚠ ...`。
+- 活动：原版工具行（`◐ Edit: auth.ts | ✓ Read ×3`）、`Skills` 行、`MCPs` 行、每个子代理一行的原版 `agentsLine`（`◐ explore: ... (2m 5s)`）、`▸ todo (n/m)` / `✓ 全部完成`。
+- 统计：原版 `sessionTokensSummary` 词元汇总（含缓存明细）、压缩次数 `compactions` 等。
+
+真机嵌入 kimi 底部（220 列宽）示例：
 
 ```text
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main) │ Context ░░░░░░░░░░ 0% │ 5h ████████ 100% (2h58m) │ 7d ████████ 100% (5d9h)
+[K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ 7d: 2% (5d 9h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
 ```
 
-活动中（运行中 Bash 命令摘要、已完成工具计数、带强度徽标与计时的子代理、Todo 进度）：
+## 要求与安装
 
-```text
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main) │ Context █░░░░ 2% │ 5h ███████ 100% │ ◐ Bash: sleep 6 && echo step… | ✓ TodoList ×1 │ ▸ 执行任务一 (0/3)
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main) │ Context █░░░░ 2% │ 5h ███████ 100% │ ◐ Agent | ✓ Bash ×1 │ ◐ explore [◑ high]: 列出目录文件 (<1s)
-```
+- **Node.js `>= 22.18.0`** 在 `PATH` 上（原生类型剥离与 `node --permission`，零 npm 运行时依赖、无构建步骤）。
+- **Kimi Code CLI**（实测 `2.10.2`）；`/login` 登录后显示 Kimi 订阅配额。
 
-### 预设档位（`preset`）
-
-- **`expanded`**（默认）：完整复刻 claude-hud `expanded` 样式，包含 `[模型 ◑ 强度]`、项目目录与 `git:(分支*) ↑↓ [+A -D]`、`Context` 进度条、5 小时/7 天剩余额度条与重置倒计时、工具活动、运行中/刚完成的子代理、待办进度，宽屏下还可带 Skills。
-- **`compact`**：复刻 claude-hud `compact` 单行会话布局——`[模型]` 与上下文条组成紧凑簇，配额标签形如 `5h: ...`，工具槽位更少。
-- **`minimal`**：极简版（无进度条上下文的 `Ctx N%`、紧凑 `5h:76%`），适合窄终端。
-
-当一行宽度超过终端可用列数时，先收紧进度条、隐藏倒计时与过长描述（**优先保住 5h 和 7d 两个配额窗口**），再按优先级省略低优先级活动段，最后安全截断（不会截坏 ANSI 颜色序列）。
-
-## 环境要求
-
-- **Node.js `>= 22.18.0`** 且在 `PATH` 中（使用原生 TypeScript 类型剥离与 `node --permission`；**零 npm 运行时依赖、无需编译构建**）。
-- **Kimi Code CLI**（已在 `2.10.2` 实测）。
-- 已执行 `/login` 登录 Kimi Code 账号以显示订阅额度；当当前模型属于非托管 provider 时自动隐藏 Kimi 配额。
-
-## 安装
-
-在 Kimi Code 的 TUI 界面中直接运行：
+在 Kimi Code TUI 中运行：
 
 ```text
 /plugins install https://github.com/yuwenlong/kimi-code-hud
 ```
 
-1. 在第三方信任确认框中，按 **`↓`** 选中 **Trust and install**，再按 **Enter**。
-2. 安装完成后，**重启 `kimi`**（或依次执行 `/reload-tui` 和 `/new`）。
-   - 插件的 `SessionStart` 钩子会把 `~/.kimi-code/tui.toml` 中的 `[status_line].command` 指向插件托管副本（`hooks/sync-status-line.mjs`）。
-   - Kimi Code 只在 TUI 启动时读取 `tui.toml`，所以首次安装后需重启 `kimi` 或执行 `/reload-tui` 才能看到状态栏切换；之后每次新会话都会自动检查并自愈路径（例如重装后目录变化）。
-   - 如果你原本配置了不含 `kimi-code-hud` 的其他自定义 `status_line.command`，钩子会尊重你的设置，不会覆盖。
+1. 信任确认框按 **`↓`** 选中 **Trust and install**，再按 **Enter**。
+2. 安装完成后**重启 `kimi`**（或运行 `/reload-tui`）。
+   - `SessionStart` 钩子自动写入/自愈 `~/.kimi-code/tui.toml` 的 `[status_line].command`；Kimi 在 TUI 启动时读取 `tui.toml`，所以首次安装后需重启或 `/reload-tui` 一次。
+   - 若你已配置其他自定义 `status_line.command`（不含 `kimi-code-hud`），钩子不会覆盖它。
 
-不需要执行任何 `install.sh`、修改 shell 配置文件或手动 `npm install`。
+无需运行任何安装脚本、改 shell rc 或手动 `npm install`。
 
-### 开关、临时关闭与卸载
+### 开关与卸载
 
-- **在 `/plugins` 面板关闭**：选中 `kimi-code-hud` 按 `Space`（或执行 `/plugins disable kimi-code-hud`）。约 1 秒内下一帧渲染时，托管副本检测到自身已禁用，会自动从 `tui.toml` 移除它的 `command` 并以非零码退出，让宿主**立即回退到内置底部行**。重新开启用 `/plugins enable kimi-code-hud`，再重启 `kimi` 或运行 `/reload-tui`。
-- **单次会话临时关闭**：启动时设置 `KIMI_HUD_DISABLE=1 kimi`，或使用下方 CLI 的 `--off`。
-- **卸载**：执行 `/plugins remove kimi-code-hud`。若 `command` 仍指向已删除路径，Kimi 会自动回退到内置行。
+- **在 `/plugins` 面板按 `Space` 关闭**（或 `/plugins disable kimi-code-hud`）：约 1 秒内托管副本检测到禁用，自清 `tui.toml` 中的 `command` 并回退内置行；重新开启后重启 `kimi` 或 `/reload-tui`。
+- **单次关闭**：`KIMI_HUD_DISABLE=1 kimi`，或命令行 `node <插件路径>/hud.mjs --off`（`--on` 恢复）。
+- **卸载**：`/plugins remove kimi-code-hud`。
 
-## Kimi 订阅配额说明
-
-- 使用本机 OAuth token（`~/.kimi-code/credentials/`）请求 `managed:kimi-code` 对应的 `GET <baseUrl>/usages`。
-- 同时支持国内站（`api.kimi.com`）与国际站（`api.kimi.ai`），根据 `config.toml` 中 provider 配置解析。
-- **凭据安全红线**：Bearer token **只会发往** `api.kimi.com` 或 `api.kimi.ai` 的官方 HTTPS 地址。若 `config.toml` 里配置了自定义第三方代理 `base_url`，绝不向其发送 OAuth token，也不发起配额请求。
-- 默认 `usageValue: "remaining"` 显示**剩余额度百分比**，进度条也按剩余比例填充（满格代表额度充足）；切换为 `usageValue: "used"` 则复刻 claude-hud 的 `Usage` 语义（按已用比例填充，颜色按已用比例 75% / 90% 从亮蓝→品红→红变化）。
-- 缓存超过 60 秒变暗提示；后台刷新使用独立 detached 进程，带跨进程文件锁与失败指数退避，状态栏主路径**绝不同步阻塞网络请求**。
-
-## 配置
-
-配置文件位于 **`~/.kimi-code-hud/config.json`**（可用环境变量 `KIMI_HUD_HOME` 覆盖根目录）。文件不存在时使用默认配置；未知或非法字段自动回落默认值。
-
-### 布局与显示选项
-
-| 键 | 取值（默认值） | 说明 |
-|---|---|---|
-| `preset`（兼容 `lineLayout`） | `expanded` / `compact` / `minimal`（`expanded`） | 布局预设 |
-| `elementOrder` | 元素键数组 | 显示哪些分段及顺序。可选键：`model, project, context, quota, tools, agents, todos, skills, mcp, speed, tokens`；不写则按默认顺序显示全部默认元素。 |
-| `usageValue` | `remaining` / `used`（`remaining`） | 显示剩余额度还是已用百分比 |
-| `quotaStyle` | `bar` / `percent` / `compact`（`bar`） | 配额条样式 |
-| `contextValue` | `percent` / `tokens` / `both`（`percent`） | 上下文数值文本 |
-| `contextBarWidth` / `quotaBarWidth` | 整数（10 / 8） | 进度条宽度 |
-| `contextWarningThreshold` / `contextCriticalThreshold` | 整数（70 / 85） | 上下文黄/红阈值（百分比） |
-| `usageWarningThreshold` / `usageCriticalThreshold` | 整数（75 / 90） | 配额已用比例品红/红阈值 |
-| `showResetCountdown` | 布尔（`true`） | 是否显示配额重置倒计时 |
-| `maxWidth` | 整数（`0`） | 状态栏宽度硬上限；`0` 表示跟随终端宽度 |
-| `language` | `en` / `zh` / `auto`（`en`） | 标签语言（如 `Context` / `上下文`、`All todos complete` / `全部完成`） |
-| `showPermissionBadge` | 布尔（`false`） | 模型旁追加 `[yolo]` / `[manual]` / `[auto]` / `[plan]` 徽标 |
-| `showProject` | 布尔（`true`） | 是否显示项目目录名 |
-| `pathLevels` | `1`..`10` 或 `"full"`（`1`） | 项目路径保留末尾几级目录 |
-| `gitShowLineDiff` | 布尔（`true`） | git 徽标内是否显示 `[+A -D]` 行变更 |
-| `toolsMaxVisible` / `toolsMaxRunning` | 整数 | 已完成工具种类上限 / 同时显示的运行中工具数 |
-| `agentsMaxVisible` | 整数（3） | 子代理显示数量（运行中优先，外加 60 秒内刚完成的） |
-| `showSkills` / `showMcp` / `showSpeed` / `showTokens` | 布尔（`expanded` 下 `showSkills` 为真） | 额外显示技能、MCP、生成速度 `t/s`、Token 与缓存命中率分段 |
-| `colors` | 对象 | 可覆盖 `model`、`project`、`git`、`gitBranch`、`context`、`usage`、`usageWarning`、`warning`、`critical`、`label`、`barFilled`、`barEmpty`。颜色值支持命名色（`cyan`/`green`/`yellow`/`red`/`magenta`/`dim`/`brightBlue`/`brightMagenta`）、`#rrggbb` 或 0–255 色号。 |
-| `noColor` | 布尔（`false`） | 关闭颜色（同时遵循 `NO_COLOR`） |
-| `disabled` | 布尔（`false`） | 总开关 |
-
-### 终端 CLI 与斜杠命令管理
-
-无需安装脚本，直接用 Node 调用 `hud.mjs` 即可：
+## 预览与实时多行面板
 
 ```bash
 NODE_HUD="$HOME/.kimi-code/plugins/managed/kimi-code-hud/hud.mjs"
-node "$NODE_HUD" --preview                 # 预览 expanded / compact / minimal 三档效果
-node "$NODE_HUD" --doctor                  # 环境自检、tui.toml 检查、权限笼审计与耗时测试
-node "$NODE_HUD" --preset compact          # 写入布局预设到 config.json
-node "$NODE_HUD" --set usageValue=used quotaStyle=compact
-node "$NODE_HUD" --set elementOrder=model,project,context,quota,tools
-node "$NODE_HUD" --off                     # 关闭并移除 tui.toml 中的状态栏命令
-node "$NODE_HUD" --on                      # 重新开启并写回 tui.toml
-node "$NODE_HUD" --refresh-quota           # 立即同步刷新一次配额缓存
+
+# 同时打印 claude-hud 原版多行效果（1:1）和嵌入 kimi 的单行效果
+node "$NODE_HUD" --preview
+node "$NODE_HUD" --preview --compact
+
+# 独立终端实时渲染原版多行面板（每秒刷新当前最新活跃会话，Ctrl+C 退出）
+node "$NODE_HUD" --watch
+
+# 诊断自检（Node 版本、tui.toml、配额端点、权限笼渲染耗时与审计）
+node "$NODE_HUD" --doctor
 ```
 
-安装插件后也可以在 Kimi Code 里用斜杠命令（执行 `/new` 或 `/reload` 后生效）：
+## 配置
 
-- `/kimi-code-hud:doctor`
-- `/kimi-code-hud:config 我想改成紧凑模式并显示已用百分比`
+配置文件：`~/.kimi-code-hud/config.json`（可用环境变量 `KIMI_HUD_HOME` 覆盖根目录）。**配置结构与 claude-hud 原版 `HudConfig` 1:1 一致**（`display.*`、`gitStatus.*`、`colors.*` 等），缺失或非法键回退默认。
+
+常用配置项：
+
+| 键（点号路径） | 默认 | 说明 |
+|---|---|---|
+| `lineLayout` | `expanded` | 原版布局档位：`expanded` / `compact`（多行视图与单行零件排布均遵循） |
+| `language` | `zh-Hans` | 原版 i18n 语言：`en` / `zh-Hans` / `zh-Hant` / `zh` / `zh-TW` / `pt-BR` |
+| `elementOrder` | 原版顺序 | 原版元素顺序数组，如 `["project","context","usage","memory","tools","agents","todos"]` |
+| `gitStatus.showDirty` | `true` | git 脏标记 `*` |
+| `gitStatus.showAheadBehind` | `true` | 显示 `↑` / `↓` |
+| `gitStatus.showFileStats` | `false` | 开启后显示行变更或 compact 文件计数（与原版一致） |
+| `display.showMemoryUsage` | `true` | 显示内存 RAM 行/零件 |
+| `display.showSpeed` | `true` | 显示输出速率 `输出: X.X tok/s` / `out: X.X tok/s` |
+| `display.showTools` / `showAgents` / `showTodos` / `showSkills` / `showMcp` | `true` | 活动各行开关（插件内对应 `display.showTools` 等完整路径） |
+| `display.showUsage` / `display.usageBarEnabled` | `true` | 配额显示与进度条 |
+| `display.usageValue` | `percent` | 原版配额口径：`percent`（已用，与 claude-hud 默认一致）或 `remaining`（剩余额度） |
+| `display.usageCompact` | `true` | 原版紧凑配额格式（`5h: ...`）；设为 `false` 显示带 bar 的原版 `Usage` 风格 |
+| `display.usageValue` + `timeFormat` | `relative` | 重置时间格式：`relative` / `absolute` / `both` / `elapsed` / `elapsedAndAbsolute` |
+| `display.showCost` / `showDailyCost` | `true` / `false` | 会话费用估算（本地按官方 API 刊例价估算，见下方说明） |
+| `display.showSessionTokens` / `showLastTurnTokens` | `true` / `false` | 词元汇总 / 最近一轮词元 |
+| `display.showDuration` / `showSessionName` / `showClaudeCodeVersion` | `true` | 会话时长 / 会话标题 / 宿主版本 |
+| `display.showCompactions` / `showCacheHitRate` / `showConfigCounts` | `true` | 压缩次数 / 缓存命中率 / AGENTS.md、规则、MCP、hooks 计数 |
+| `display.showEffortLevel` / `effortFormat` | `true` / `full` | 模型强度徽标（原版格式 `◑ high`） |
+| `display.customLine` / `customLinePosition` | `""` / `last` | 自定义固定文本段（放在行首或行尾） |
+| `colors` | 原版色板 | 原版颜色覆盖：`model`、`project`、`git`、`gitBranch`、`context`、`usage`、`usageWarning`、`warning`、`critical`、`label`、`custom`、`barFilled`、`barEmpty`（支持命名色、`#rrggbb`、0–255 色号） |
+
+命令行修改（点号路径直接写嵌套配置，自动原子写入）：
+
+```bash
+node "$NODE_HUD" --set lineLayout=compact
+node "$NODE_HUD" --set language=en
+node "$NODE_HUD" --set display.usageValue=remaining display.usageCompact=false
+node "$NODE_HUD" --set display.showMemoryUsage=false display.showCost=false
+node "$NODE_HUD" --preset compact   # 等价于 lineLayout=compact
+```
+
+也可以在 Kimi Code 中使用插件斜杠命令：`/kimi-code-hud:doctor` 和 `/kimi-code-hud:config <说明>`。
 
 ### 环境变量
 
 | 变量 | 作用 |
 |---|---|
-| `KIMI_CODE_HOME` | Kimi Code 数据根目录（默认 `~/.kimi-code`） |
-| `KIMI_HUD_HOME` | HUD 配置、缓存与游标状态目录（默认 `~/.kimi-code-hud`） |
-| `KIMI_HUD_DISABLE=1` | 本次进程/会话不渲染 HUD |
-| `NO_COLOR` / `KIMI_HUD_NO_COLOR` | 关闭颜色 |
-| `KIMI_HUD_FORCE_ASCII=1` / `KIMI_HUD_FORCE_UNICODE=1` | 强制 ASCII（`#`/`-` 进度条、`|` 分隔）或 Unicode 字符 |
-| `KIMI_HUD_TIMEOUT_MS` | 笼内时间预算（毫秒，限制在 60–290，默认 `210`） |
-| `KIMI_HUD_DEBUG=1` | 外层异常时向 stderr 打印错误堆栈 |
+| `KIMI_CODE_HOME` / `KIMI_HUD_HOME` | 覆盖 Kimi 数据根目录 / HUD 自有配置与缓存目录 |
+| `KIMI_HUD_DISABLE=1` | 临时禁用本次渲染 |
+| `KIMI_HUD_TIMEOUT_MS` | 内层权限笼预算（默认 `235`ms，外层总预算封顶 `275`ms，对齐宿主 `300`ms 截止线） |
+| `KIMI_HUD_DEBUG=1` | 失败时打印外层调试堆栈 |
+
+## 成本估算与配额口径说明
+
+- **会话费用 `Cost`**：Kimi 订阅本身不按 token 扣费，此数值为**本地按 Moonshot 开放平台 API 刊例价**（[官方价格页](https://platform.kimi.ai/docs/pricing/chat)：如 `kimi-k3.2-flash` 输入 $0.30 / 输出 $1.20 / 缓存命中 $0.006 每 MTok）乘以会话累计 token 得出的等价估算，仅供参照，非账单扣费；未收录价格的模型不显示费用。
+- **订阅配额**：读取官方 `GET /usages` 的 `used_ratio`（已用比例）与重置时间。默认 `usageValue: 'percent'` 与 claude-hud 一致显示已用百分比（满 100% 时触发原版 `Limit reached` 提醒）；设 `usageValue: 'remaining'` 则显示剩余百分比（进度条仍按原版组件规则绘制）。配额 token 只发往 `api.kimi.com` 或 `api.kimi.ai` 官方 HTTPS 域名。
 
 ## 安全模型
 
-渲染逻辑从不直接在外层进程执行。每一帧 `hud.mjs` 都启动一个受权限约束的子进程：
+与 claude-hud / agy-hud 相同的权限隔离：
 
-```text
-node --permission \
-  --allow-fs-read=<fence.mjs> --allow-fs-read=<src/> \
-  --allow-fs-read=<sessionDir>/agents --allow-fs-read=<config.json> --allow-fs-read=<dataDir> \
-  --allow-fs-write=<dataDir> \
-  --disallow-code-generation-from-strings --import=fence.mjs src/main.ts
-```
-
-- **Node 权限模型拦截**：无法启动任何外部程序（包括 `git`、`sh`），无法联网，无法读取 OAuth 凭据文件、含 `api_key` 的 `config.toml` 或其他项目文件，也无法写入 `<dataDir>` 之外的任何位置（包括 `tui.toml`）。
-- **`fence.mjs` 导入围栏**：只允许导入 `node:fs`、`node:path`、`node:url`、`node:crypto` 以及 `src/` 目录内的模块；删除了 `fetch`、`WebSocket`、`EventSource`、`navigator`；`process.getBuiltinModule` 仅放行上述白名单；封印 `process` 上的危险方法。
-- **能力侧隔离（`collector.mjs` + `runtime/`）**：在外层以超时与 5 秒磁盘缓存执行 `git`（`GIT_OPTIONAL_LOCKS=0`）；读取 `config.toml` 并返回**不含密钥**的模型/provider 摘要（绝不返回 `api_key`）；只读取本地配额缓存，联网刷新放到独立的后台分离进程。只有这些脱敏数据和探针结果通过 fd 0/1 的 JSON 行协议传给笼内。
-- **终端输出安全**：所有来自模型或工具参数的文本在笼内先剥离转义序列与控制/bidi 字符；外层输出前再经 `terminalFilter` 过滤，只放行 SGR 颜色序列并确保只输出一行。
+- 外层 `hud.mjs` 启动 `node --permission ... --import=fence.mjs src/main.ts` 运行渲染逻辑。
+- **Node 权限模型禁止**：启动任何外部命令（含 `git`）、访问网络、读取 OAuth 凭据和含 `api_key` 的 `config.toml`、写 `dataDir` 之外的文件（如 `tui.toml`）。
+- **`fence.mjs` 导入围栏**：只允许导入 `node:fs`、`node:path`、`node:url`、`node:crypto` 与 `src/` 内模块；移除 `fetch`/`WebSocket`/`navigator` 并限制 `process.getBuiltinModule`。
+- **能力侧（`collector.mjs` + `runtime/`）**：在外层执行带超时与缓存的 `git`、读 `/proc/meminfo`、解析 `state.json` 标题与 `config.toml` 脱敏模型信息、后台分离进程刷新配额缓存；只把脱敏 JSON 传给笼内。
+- 所有外部文本在笼内清洗控制字符，外层输出只放行 SGR 颜色序列并强制单行。
 
 ## 开发与测试
 
 ```bash
-npm test                  # node --test tests/*.test.mjs（19 个测试：解析、wire 增量游标、渲染、权限笼越权拦截、端到端耗时）
-node hud.mjs --preview    # 预览三档预设
-node hud.mjs --doctor     # 自检安装并测试权限笼
+npm test    # 19 项测试：原版渲染断言、wire 增量游标、内存/环境计数、权限笼越权测试与端到端测试
 ```
 
-架构边界详见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
-
-## 许可证
-
-MIT
+架构详见 [ARCHITECTURE.md](./ARCHITECTURE.md)。许可证：MIT。
