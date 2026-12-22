@@ -91,7 +91,7 @@ test('end-to-end statusline render outputs one clean line within budget', () => 
     let last = null;
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
-      last = runHud([], { input: payload, env: { ...env, COLUMNS: '180' } });
+      last = runHud([], { input: payload, env: { ...env, COLUMNS: '180', KIMI_HUD_TIMEOUT_MS: '265' } });
       times.push(performance.now() - t0);
       assert.equal(last.status, 0, `run ${i} stderr: ${last.stderr}`);
       const lines = last.stdout.trimEnd().split('\n');
