@@ -310,7 +310,7 @@ function makeDemoPayload(basePayload) {
       todos: [
         { content: '搭建插件骨架', status: 'completed' },
         { content: '实现权限笼与入口', status: 'completed' },
-        { content: '1:1 复刻原版渲染器与全量元素', status: 'in_progress' },
+        { content: '完善全量状态渲染组件', status: 'in_progress' },
         { content: '编写单元测试', status: 'pending' },
         { content: '本机 kimi 实测', status: 'pending' },
       ],
@@ -366,10 +366,10 @@ async function cmdPreview(args) {
   const stdin = { model: 'K3.2 Flash', cwd, gitBranch: 'main', permissionMode: 'yolo', planMode: false, contextTokens: 335544, maxContextTokens: 1048576, contextUsage: 0.32, sessionId: 'demo-session', version: '2.10.2' };
 
   const res = await renderOnceForView({ paths, stdin, sessionDir: null, hudConfigPatch: { lineLayout: layout }, demo: true, columns });
-  process.stdout.write(`=== ${layout} — claude-hud 1:1 原版多行效果 (${Math.round(res.elapsedMs)}ms, cols=${columns}) ===\n`);
+  process.stdout.write(`=== ${layout} — 多行面板预览 (${Math.round(res.elapsedMs)}ms, cols=${columns}) ===\n`);
   if (process.env.KIMI_HUD_DEBUG && res.stderr) process.stderr.write(res.stderr);
   process.stdout.write(`${(res.lines || []).join('\n')}\n\n`);
-  process.stdout.write(`--- 嵌入 kimi 原生 status_line 单行效果（宿主只取 stdout 第一行） ---\n${res.line}\n`);
+  process.stdout.write(`--- 嵌入 kimi 原生 status_line 效果 ---\n${res.line}\n`);
 }
 
 async function cmdWatch(args) {
@@ -381,7 +381,7 @@ async function cmdWatch(args) {
   for (let i = 0; i < 3 || !args.includes('--once'); i++) {
     try {
       const res = await renderOnceForView({ paths, stdin, sessionDir, columns });
-      process.stdout.write(`\x1b[H\x1b[2J${(res.lines || []).join('\n')}\n\n  \x1b[2mkimi-code-hud watch · 原版多行实时渲染 · Ctrl+C 退出\x1b[0m\n`);
+      process.stdout.write(`\x1b[H\x1b[2J${(res.lines || []).join('\n')}\n\n  \x1b[2mkimi-code-hud watch · 多行实时面板 · Ctrl+C 退出\x1b[0m\n`);
     } catch (err) {
       if (process.env.KIMI_HUD_DEBUG) process.stderr.write(String(err?.message || err) + '\n');
     }
@@ -487,8 +487,8 @@ async function main() {
 
 Usage:
   node hud.mjs                     Render the status line (reads JSON snapshot from stdin)
-  node hud.mjs --preview [--compact]  Show 1:1 multi-line claude-hud view + embedded single line
-  node hud.mjs --watch [--once]     Live multi-line 1:1 view (Ctrl+C to exit)
+  node hud.mjs --preview [--compact]  Show multi-line preview and embedded status line
+  node hud.mjs --watch [--once]     Live multi-line status panel (Ctrl+C to exit)
   node hud.mjs --doctor            Run diagnostics and test the permission cage
   node hud.mjs --preset <name>     Set layout preset: expanded | compact | minimal
   node hud.mjs --set k=v [...]     Update ~/.kimi-code-hud/config.json (e.g. usageValue=used language=zh)

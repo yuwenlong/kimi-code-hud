@@ -3,17 +3,17 @@
 [![Test](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **1:1 full replica of claude-hud** for **Kimi Code CLI** — embeds the original claude-hud 0.22.0 renderers (memory/RAM, output speed, tools, subagents, todos, quotas, session info, tokens & cost, environment counts) inside a strict **Node.js permission cage**.
+> Real-time statusline HUD and live multi-line panel for **Kimi Code CLI** — subscription quotas, memory usage, output speed, tools, subagents, todos, session metrics and environment counts, rendered inside a strict **Node.js permission cage**.
 
 English | [简体中文](./README_zh.md)
 
-## What "1:1 replica" means here
+## Multi-line panel and embedded status line
 
-`kimi-code-hud` vendors and directly executes the original claude-hud 0.22.0 TypeScript renderers (`src/render/`, `src/i18n/`, `src/git.ts`, `src/stdin.ts`, `src/usage-pace.ts`, etc., MIT license):
+Rendering components are built on [claude-hud](https://github.com/jarrodwatts/claude-hud) (MIT license) (`src/render/`, `src/i18n/`, `src/git.ts`, `src/stdin.ts`, `src/usage-pace.ts`, etc., MIT license):
 
 - **Original multi-line layout is byte-for-byte the claude-hud renderer output**: `lineLayout: 'expanded' | 'compact'`, `elementOrder`, `mergeGroups`, `wrapToWidth`, original ANSI colors/thresholds, and original i18n strings (`out: 45.3 tok/s`, `Approx RAM`, `✓ All todos complete (5/5)`, or the original `zh-Hans` equivalents).
 - **Kimi Code's native status slot is physically single-line**: in Kimi Code 2.10.2, `status_line.command` stdout is cut at the first `\n` (`stdout.split('\n')[0]`) and rendered as footer line 1 only (line 2 is drawn by the host as `context: ...`). So for the embedded status line, the plugin calls **the exact same original component functions** (`modelBadge`, `projectParts`, `contextLine`, `usageParts`, `memoryLine`, `speedPart`, `activityLine`, `costPart`, etc.) and packs their untouched original strings into one line by priority and width.
-- **Full unabridged 1:1 multi-line view**: run `node hud.mjs --preview` (prints both the original multi-line view and the embedded single line) or `node hud.mjs --watch` (live multi-line panel refreshing every second).
+- **Full multi-line view**: run `node hud.mjs --preview` (prints both the original multi-line view and the embedded single line) or `node hud.mjs --watch` (live multi-line panel refreshing every second).
 
 ## Default enabled elements
 
@@ -61,9 +61,9 @@ No `install.sh`, shell rc edits, or `npm install` are required.
 ```bash
 NODE_HUD="$HOME/.kimi-code/plugins/managed/kimi-code-hud/hud.mjs"
 
-node "$NODE_HUD" --preview                 # 1:1 multi-line claude-hud view + embedded single line
+node "$NODE_HUD" --preview                 # multi-line panel preview + embedded status line
 node "$NODE_HUD" --preview --compact       # original compact layout
-node "$NODE_HUD" --watch                   # live 1:1 multi-line panel, 1s refresh (Ctrl+C to exit)
+node "$NODE_HUD" --watch                   # live multi-line panel, 1s refresh (Ctrl+C to exit)
 node "$NODE_HUD" --doctor                  # diagnostics + permission cage timing/audit
 node "$NODE_HUD" --set lineLayout=compact
 node "$NODE_HUD" --set language=en
@@ -75,7 +75,7 @@ Plugin slash commands (after `/new` or `/reload`): `/kimi-code-hud:doctor`, `/ki
 
 ## Configuration
 
-File: `~/.kimi-code-hud/config.json` (override root via `KIMI_HUD_HOME`). The schema matches **claude-hud's original `HudConfig`** (`display.*`, `gitStatus.*`, `colors.*`, `language`, `lineLayout`, `elementOrder`, `mergeGroups`).
+File: `~/.kimi-code-hud/config.json` (override root via `KIMI_HUD_HOME`). The schema follows **claude-hud's `HudConfig` format** (`display.*`, `gitStatus.*`, `colors.*`, `language`, `lineLayout`, `elementOrder`, `mergeGroups`).
 
 Selected options (defaults from the full preset):
 
@@ -115,4 +115,6 @@ Environment variables: `KIMI_CODE_HOME`, `KIMI_HUD_HOME`, `KIMI_HUD_DISABLE=1`, 
 npm test
 ```
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md). License: MIT.
+See [ARCHITECTURE.md](./ARCHITECTURE.md). ## Acknowledgments
+
+Rendering components derive in part from [claude-hud](https://github.com/jarrodwatts/claude-hud) (MIT License, Copyright (c) jarrodwatts); the permission-cage architecture follows the agy-hud approach. License: MIT.

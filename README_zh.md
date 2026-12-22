@@ -3,21 +3,21 @@
 [![Test](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yuwenlong/kimi-code-hud/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **claude-hud 1:1 完整复刻**的 **Kimi Code CLI** 状态栏与多行实时面板：内嵌原版 claude-hud 0.22.0 渲染源码（内存、输出速率、工具、子代理、待办、配额、会话信息、Token 与成本、环境计数全部保留），并配有 **Node.js 权限笼** 保护渲染逻辑。
+> 面向 **Kimi Code CLI** 的实时状态栏 HUD 与多行监控面板：覆盖订阅配额、内存占用、输出速率、工具与子代理活动、待办进度、会话统计与环境计数，并在 **Node.js 权限笼**中安全运行渲染逻辑。
 
 [English](./README.md) | 简体中文
 
-## 1:1 复刻说明（重要）
+## 渲染与显示说明
 
-本插件**直接内嵌并原样调用** [claude-hud 0.22.0](https://github.com/jarrodwatts/claude-hud) 的原版 TypeScript 渲染器（`src/render/`、`src/i18n/`、`src/git.ts`、`src/stdin.ts`、`src/usage-pace.ts` 等，MIT 许可）：
+渲染组件基于 [claude-hud](https://github.com/jarrodwatts/claude-hud)（MIT 许可）的成熟实现构建（`src/render/`、`src/i18n/`、`src/git.ts`、`src/stdin.ts`、`src/usage-pace.ts` 等，MIT 许可）：
 
-- **原版多行排版**（`expanded` / `compact` 布局、`elementOrder` 排序、`mergeGroups` 合并、行内折行 `wrapToWidth`、原版 ANSI 配色与阈值、原版 i18n 中英文案如 `输出: 45.3 tok/s`、`内存 ...`、`✓ 全部完成 (2/2)` 等）**1:1 原样输出**。
+- **多行排版**（`expanded` / `compact` 布局、`elementOrder` 排序、`mergeGroups` 合并、行内折行 `wrapToWidth`、原版 ANSI 配色与阈值、原版 i18n 中英文案如 `输出: 45.3 tok/s`、`内存 ...`、`✓ 全部完成 (2/2)` 等）保持一致的渲染格式与配色。
 - **Kimi 原生底部状态栏的物理限制**：Kimi Code 2.10.2 宿主对 `tui.toml` 的 `status_line.command` **只取 stdout 的第一行**绘制底部行 1（行 2 固定由宿主绘制 `context: ...`，见宿主 `FooterComponent.render`）。因此嵌入 kimi 底部时，插件调用**同一批原版组件渲染函数**（`modelBadge`、`projectParts`、`contextLine`、`usageParts`、`memoryLine`、`speedPart`、`activityLine`、`costPart` 等），把每个原版零件按优先级与宽度择优装入一行——**每个保留零件的文字与颜色仍是原版原文**，仅为适配单行宽度而省略部分零件。
-- **想看完整无删减的 1:1 原版多行面板**：在终端运行 `node hud.mjs --preview`（同时展示原版多行和嵌入单行）或 `node hud.mjs --watch`（每秒实时刷新原版多行，跟随当前最新活跃会话）。
+- **查看完整多行实时面板**：在终端运行 `node hud.mjs --preview`（同时展示原版多行和嵌入单行）或 `node hud.mjs --watch`（每秒实时刷新原版多行，跟随当前最新活跃会话）。
 
-## 默认开启的元素（对齐全量开启的 claude-hud）
+## 默认开启的元素
 
-默认配置对齐 claude-hud 全量开启的外观（`lineLayout: "expanded"`、`language: "zh-Hans"`、开启各主要组件）：
+默认配置开箱展示丰富的完整状态信息（`lineLayout: "expanded"`、`language: "zh-Hans"`、开启各主要组件）：
 
 - 行首簇：`[模型 ◑ 强度]`（如 `[K3.2 Flash ◑ high]`）、项目目录、`git:(分支* ↑ahead ↓behind)`、会话标题、`⏱ 时长`、`费用 $...`、`输出: X.X tok/s`（输出速率）。
 - 用量条：原版 `Context` 进度条与 token 明细阈值逻辑，以及 Kimi 订阅配额（5h / 7d 窗口，支持原版 `usageCompact`、`usageValue: percent|remaining`、`(resets in ...)` 或原版时间格式）。
@@ -61,7 +61,7 @@
 ```bash
 NODE_HUD="$HOME/.kimi-code/plugins/managed/kimi-code-hud/hud.mjs"
 
-# 同时打印 claude-hud 原版多行效果（1:1）和嵌入 kimi 的单行效果
+# 同时打印多行面板效果与嵌入 kimi 的单行状态栏效果
 node "$NODE_HUD" --preview
 node "$NODE_HUD" --preview --compact
 
@@ -74,7 +74,7 @@ node "$NODE_HUD" --doctor
 
 ## 配置
 
-配置文件：`~/.kimi-code-hud/config.json`（可用环境变量 `KIMI_HUD_HOME` 覆盖根目录）。**配置结构与 claude-hud 原版 `HudConfig` 1:1 一致**（`display.*`、`gitStatus.*`、`colors.*` 等），缺失或非法键回退默认。
+配置文件：`~/.kimi-code-hud/config.json`（可用环境变量 `KIMI_HUD_HOME` 覆盖根目录）。**配置结构兼容 claude-hud 的 `HudConfig` 格式**（`display.*`、`gitStatus.*`、`colors.*` 等），缺失或非法键回退默认。
 
 常用配置项：
 
@@ -121,6 +121,10 @@ node "$NODE_HUD" --preset compact   # 等价于 lineLayout=compact
 | `KIMI_HUD_DISABLE=1` | 临时禁用本次渲染 |
 | `KIMI_HUD_TIMEOUT_MS` | 内层权限笼预算（默认 `235`ms，外层总预算封顶 `275`ms，对齐宿主 `300`ms 截止线） |
 | `KIMI_HUD_DEBUG=1` | 失败时打印外层调试堆栈 |
+
+## 致谢与许可
+
+渲染组件部分实现源自 [claude-hud](https://github.com/jarrodwatts/claude-hud)（MIT License，Copyright (c) jarrodwatts），权限隔离架构参考了同作者的 agy-hud 设计思路，在此致谢。许可证详情见 [LICENSE](./LICENSE)。
 
 ## 成本估算与配额口径说明
 
