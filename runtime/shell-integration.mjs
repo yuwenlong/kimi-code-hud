@@ -14,8 +14,9 @@ function shQuote(s) {
   return `'${String(s).replace(/'/g, `'\\''`)}'`;
 }
 
-export function bashBlock(launcherPath) {
+export function bashBlock(launcherPath, nodePath = process.execPath) {
   const lq = shQuote(launcherPath);
+  const nq = shQuote(nodePath);
   return [
     START_MARK,
     'kimi() {',
@@ -24,14 +25,15 @@ export function bashBlock(launcherPath) {
     '    return',
     '  fi',
     '  local __kch_bin; __kch_bin="$(type -P kimi 2>/dev/null)"',
-    '  KIMI_HUD_KIMI_BIN="$__kch_bin" KIMI_HUD_SHELL_WRAPPER=1 command node ' + lq + ' launch -- "$@"',
+    '  KIMI_HUD_KIMI_BIN="$__kch_bin" KIMI_HUD_SHELL_WRAPPER=1 command ' + nq + ' ' + lq + ' launch -- "$@"',
     '}',
     END_MARK,
   ].join('\n');
 }
 
-export function powershellBlock(launcherPath) {
+export function powershellBlock(launcherPath, nodePath = process.execPath) {
   const lp = launcherPath.replace(/'/g, "''");
+  const np = nodePath.replace(/'/g, "''");
   return [
     START_MARK,
     'function global:kimi {',
@@ -41,7 +43,7 @@ export function powershellBlock(launcherPath) {
     '  if ($env:KIMI_HUD_BYPASS -eq "1" -or -not (Test-Path $real)) { & $real @args; return }',
     '  $env:KIMI_HUD_KIMI_BIN = $real',
     '  $env:KIMI_HUD_SHELL_WRAPPER = "1"',
-    `  & node '${lp}' launch -- @args`,
+    `  & '${np}' '${lp}' launch -- @args`,
     '  Remove-Item Env:\\KIMI_HUD_KIMI_BIN -ErrorAction SilentlyContinue',
     '  Remove-Item Env:\\KIMI_HUD_SHELL_WRAPPER -ErrorAction SilentlyContinue',
     '}',

@@ -51,10 +51,10 @@ export function findSessionDir(sessionId, paths) {
 
   const cachedMap = readJson(paths.sessionDirMapCache, {}) || {};
   const entry = cachedMap[sessionId];
-  if (entry && typeof entry.dir === 'string' && Date.now() - entry.at < 10 * 60_000) {
-    if (variants.includes(path.basename(entry.dir)) && isDir(entry.dir)) return entry.dir;
+  if (entry && typeof entry.at === 'number' && Date.now() - entry.at < 30_000) {
+    if (entry.dir === null) return null;
+    if (typeof entry.dir === 'string' && variants.includes(path.basename(entry.dir)) && isDir(entry.dir)) return entry.dir;
   }
-
   let wdDirs;
   try {
     wdDirs = fs.readdirSync(paths.sessionsRoot, { withFileTypes: true });
@@ -81,6 +81,14 @@ export function findSessionDir(sessionId, paths) {
       }
     }
   }
+  try {
+    cachedMap[sessionId] = { dir: null, at: Date.now() };
+    const keys = Object.keys(cachedMap);
+    if (keys.length > 80) {
+      for (const k of keys) if (!cachedMap[k] || Date.now() - cachedMap[k].at > 60_000) delete cachedMap[k];
+    }
+    atomicWriteFile(paths.sessionDirMapCache, `${JSON.stringify(cachedMap)}\n`, 0o600);
+  } catch {}
   return null;
 }
 
@@ -90,7 +98,7 @@ export function computeCageGrants(paths) {
   return { read, write: [paths.dataDir] };
 }
 
-export const ALL_PROBES = ['git.status', 'git.numstat', 'git.branch', 'git.describe', 'git.repo', 'kimi.quota'];
+export const ALL_PROBES = ['git.status', 'git.numstat', 'git.branch', 'kimi.quota'];
 
 function runGit(cwd, args, timeoutMs) {
   return new Promise((resolve) => {
@@ -118,42 +126,35 @@ function gitCachePath(paths, cwd) {
 }
 
 async function gitStatusProbe(cwd, paths) {
+  if (!cwd || !isDir(cwd)) return { error: 'failed' };
   const cacheFile = gitCachePath(paths, cwd);
   const now = Date.now();
   const cached = readJson(cacheFile, null);
-  if (cached && typeof cached.statusAt === 'number' && now - cached.statusAt < GIT_CACHE_TTL_MS && typeof cached.status === 'string') {
-    return { stdout: cached.status };
+  if (cached && typeof cached.statusAt === 'number' && now - cached.statusAt < GIT_CACHE_TTL_MS && 'status' in cached) {
+    return typeof cached.status === 'string' ? { stdout: cached.status } : { error: 'failed' };
   }
-  const stdout = await runGit(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--ignore-submodules=dirty', '-uno'], 500);
-  if (stdout === null) {
-    return typeof cached?.status === 'string' ? { stdout: cached.status } : { error: 'failed' };
-  }
+  const stdout = await runGit(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--ignore-submodules=dirty', '-uno'], 450);
   try {
     atomicWriteFile(cacheFile, `${JSON.stringify({ ...cached, status: stdout, statusAt: now })}\n`, 0o600);
   } catch {}
+  if (stdout === null) return typeof cached?.status === 'string' ? { stdout: cached.status } : { error: 'failed' };
   return { stdout };
 }
 
 async function gitNumstatProbe(cwd, paths) {
+  if (!cwd || !isDir(cwd)) return { error: 'failed' };
   const cacheFile = gitCachePath(paths, cwd);
   const now = Date.now();
   const cached = readJson(cacheFile, null);
-  if (cached && typeof cached.numstatAt === 'number' && now - cached.numstatAt < GIT_CACHE_TTL_MS && typeof cached.numstat === 'string') {
-    return { stdout: cached.numstat };
+  if (cached && typeof cached.numstatAt === 'number' && now - cached.numstatAt < GIT_CACHE_TTL_MS && 'numstat' in cached) {
+    return typeof cached.numstat === 'string' ? { stdout: cached.numstat } : { error: 'failed' };
   }
-  const stdout = await runGit(cwd, ['diff-index', '-M', '--numstat', '-z', '--ignore-submodules=dirty', 'HEAD'], 700);
-  if (stdout === null) {
-    return typeof cached?.numstat === 'string' ? { stdout: cached.numstat } : { error: 'failed' };
-  }
-  try {
-    atomicWriteFile(cacheFile, `${JSON.stringify({ ...cached, numstat: stdout, numstatAt: now })}\n`, 0o600);
-  } catch {}
+  const stdout = await runGit(cwd, ['diff-index', '-M', '--numstat', '-z', '--ignore-submodules=dirty', 'HEAD'], 600);
+  try { atomicWriteFile(cacheFile, `${JSON.stringify({ ...cached, numstat: stdout, numstatAt: now })}\n`, 0o600); } catch {}
+  if (stdout === null) return { error: 'failed' };
   return { stdout };
 }
 
-
-
-/** Trigger detached background refresh; never blocks the statusline frame. */
 export function scheduleQuotaRefresh(paths) {
   if (!fs.existsSync(paths.quotaRefreshMjs)) return;
   try {
@@ -168,16 +169,16 @@ export function scheduleQuotaRefresh(paths) {
 }
 
 async function cachedGitSimple(cwd, paths, cacheField, args, ttlMs = 15_000) {
+  if (!cwd || !isDir(cwd)) return null;
   const cacheFile = path.join(paths.gitCacheDir, `${sha16(cwd || 'none')}.json`);
   const now = Date.now();
   const cached = readJson(cacheFile, null);
   if (cached && typeof cached[`${cacheField}At`] === 'number' && now - cached[`${cacheField}At`] < ttlMs) {
-    return { stdout: cached[cacheField] ?? '' };
+    return cached[cacheField] ? { stdout: cached[cacheField] } : null;
   }
-  const stdout = await runGit(cwd, args, 500);
-  if (stdout === null) return typeof cached?.[cacheField] === 'string' ? { stdout: cached[cacheField] } : null;
-  try { atomicWriteFile(cacheFile, `${JSON.stringify({ ...cached, [cacheField]: stdout, [`${cacheField}At`]: now })}\n`, 0o600); } catch {}
-  return { stdout };
+  const stdout = await runGit(cwd, args, 400);
+  try { atomicWriteFile(cacheFile, `${JSON.stringify({ ...cached, [cacheField]: stdout ?? null, [`${cacheField}At`]: now })}\n`, 0o600); } catch {}
+  return stdout === null ? null : { stdout };
 }
 
 function parseGitHubRepo(remoteUrl) {

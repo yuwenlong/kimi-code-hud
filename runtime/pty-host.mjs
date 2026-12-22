@@ -398,7 +398,11 @@ export async function runKimiPtyHost({ file, args = [], env = process.env }) {
       const normal = terminal.buffer.normal;
       const cell = normal.getNullCell();
       const output = [];
-      for (let r = 0; r < normal.length; r++) output.push(renderRow(normal.getLine(r), cell));
+      for (let r = 0; r < normal.length; r++) {
+        const text = renderRow(normal.getLine(r), cell);
+        if (stripSgr(text).includes('kimi-code-hud multi-line active')) continue;
+        output.push(text);
+      }
       while (output.length && !stripSgr(output.at(-1)).trim()) output.pop();
       if (output.length) stdout.write(`${output.join('\n')}\n`);
     } catch {}
