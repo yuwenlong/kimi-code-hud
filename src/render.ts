@@ -147,6 +147,7 @@ function isManagedKimiModel(input: RenderInput): boolean {
   const alias = wire.modelAlias;
   if (alias) {
     const providerName = modelConfig.models[alias]?.provider;
+    if (!providerName) return alias.startsWith('kimi-code/') || !alias.includes('/');
     if (providerName === 'managed:kimi-code') return true;
     const baseUrl = providerName ? modelConfig.providers[providerName]?.baseUrl : undefined;
     if (baseUrl) {

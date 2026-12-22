@@ -20,6 +20,8 @@ jobs:
       - name: Run tests
         run: npm test
       - name: Smoke preview and doctor
+        env:
+          KIMI_HUD_DEBUG: '1'
         run: |
           node hud.mjs --preview
           node hud.mjs --doctor
