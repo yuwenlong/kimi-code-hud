@@ -13,14 +13,18 @@ import { refreshQuotaNow, readQuotaCache, resolveQuotaEndpointForPaths } from '.
 import { findSessionDir, computeCageGrants, createProbes, buildInitPayload } from './collector.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_WALL_MS = 210;
+const OWNER_START = performance.now();
+// Host hard deadline is 300ms from spawn of `sh -c ...`; cap total owner+cage wall time at 275ms.
+const TOTAL_BUDGET_MS = 275;
+export const DEFAULT_WALL_MS = 235;
 const MAX_STDOUT_BYTES = 256 * 1024;
 const MAX_STDIN_BYTES = 1024 * 1024;
 
 export function resolveWallMs(env = process.env) {
   const raw = Number.parseInt(env.KIMI_HUD_TIMEOUT_MS ?? '', 10);
-  if (Number.isInteger(raw) && raw > 0) return Math.min(290, Math.max(60, raw));
-  return DEFAULT_WALL_MS;
+  const requested = Number.isInteger(raw) && raw > 0 ? Math.min(265, Math.max(60, raw)) : DEFAULT_WALL_MS;
+  const remaining = Math.floor(TOTAL_BUDGET_MS - (performance.now() - OWNER_START));
+  return Math.max(60, Math.min(requested, remaining));
 }
 
 export function readStdin(stream = process.stdin, timeoutMs = 80) {
