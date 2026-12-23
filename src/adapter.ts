@@ -62,16 +62,16 @@ export function estimateCostUsd(usage: { inputTokens: number; outputTokens: numb
 
 export function buildQuotaUsageData(windows: QuotaWindow[] | undefined): UsageData | null {
   if (!windows || !windows.length) return null;
-  const five = windows.find((w) => w.key === '5h') ?? windows[0];
-  const seven = windows.find((w) => w.key === '7d') ?? windows.find((w) => w !== five) ?? null;
+  const five = windows.find((w) => w.key === '5h') ?? null;
+  const total = windows.find((w) => w.key === 'month') ?? null;
   const fiveHour = five ? Math.round(five.usedRatio * 100) : null;
-  const sevenDay = seven ? Math.round(seven.usedRatio * 100) : null;
+  const sevenDay = total ? Math.round(total.usedRatio * 100) : null;
   if (fiveHour === null && sevenDay === null) return null;
   return {
     fiveHour,
     sevenDay,
     fiveHourResetAt: five?.resetAtMs ? new Date(five.resetAtMs) : null,
-    sevenDayResetAt: seven?.resetAtMs ? new Date(seven.resetAtMs) : null,
+    sevenDayResetAt: total?.resetAtMs ? new Date(total.resetAtMs) : null,
   };
 }
 

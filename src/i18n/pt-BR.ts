@@ -4,7 +4,7 @@ export const ptBR: Messages = {
   // Labels
   "label.context": "Contexto",
   "label.usage": "Uso",
-  "label.weekly": "Semanal",
+  "label.weekly": "Total",
   "label.approxRam": "RAM aprox.",
   "label.promptCache": "Cache",
   "label.cacheHitRate": "Acerto de cache",

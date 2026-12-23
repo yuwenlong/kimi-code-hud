@@ -92,8 +92,22 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'completed';
 }
 
+export interface QuotaWindow {
+  key: string;
+  label: string;
+  usedRatio: number;
+  resetAtMs: number | null;
+}
+
+export interface QuotaSnapshot {
+  windows: QuotaWindow[];
+  fetchedAt: number | null;
+  ageMs: number | null;
+}
+
 export interface UsageData {
   fiveHour: number | null;  // 0-100 percentage, null if unavailable
+  // Kimi adapter maps the monthly total window into this slot.
   sevenDay: number | null;  // 0-100 percentage, null if unavailable
   fiveHourResetAt: Date | null;
   sevenDayResetAt: Date | null;

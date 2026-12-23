@@ -20,7 +20,7 @@ Rendering is organized into modular multi-line and single-line components (`src/
 The default preset enables a rich set of components (`lineLayout: "expanded"`, `language: "zh-Hans"`):
 
 - Header cluster: `[Model ◑ effort]`, project dir, `git:(branch* ↑n ↓n)`, session title, `⏱ duration`, `Cost $...`, output speed `out: X.X tok/s`.
-- Bars: original context bar and usage windows (5h / 7d from Kimi's `/usages`), supporting original `usageCompact`, `usageValue: percent|remaining`, and all original `timeFormat` modes.
+- Bars: original context bar and usage windows (5h / monthly total from Kimi's `/usages`), supporting original `usageCompact`, `usageValue: percent|remaining`, and all original `timeFormat` modes.
 - **System RAM**: original `Approx RAM` / `内存` bar + `used / total (percent)` (Linux `MemAvailable` from `/proc/meminfo`, `os` fallback elsewhere).
 - Environment counts: `N AGENTS.md`, `N rules`, `N MCPs`, `N hooks`, and failing MCP warnings.
 - Activity: original tools line, `Skills`, `MCPs`, per-agent original lines, and todo line.
@@ -29,7 +29,7 @@ The default preset enables a rich set of components (`lineLayout: "expanded"`, `
 Example embedded in Kimi's bottom status line (220 columns):
 
 ```text
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ 7d: 2% (5d 9h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
+[K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ Total: 2% (28d 5h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
 ```
 
 ## Multi-line HUD mode (default)
@@ -111,7 +111,7 @@ Environment variables: `KIMI_CODE_HOME`, `KIMI_HUD_HOME`, `KIMI_HUD_DISABLE=1`, 
 
 ### Quota & cost notes
 
-- Quotas come from official `GET /usages` (`used_ratio` and reset times). Bearer tokens are only ever sent to `api.kimi.com` or `api.kimi.ai` over HTTPS. Non-managed providers hide Kimi quotas.
+- Quotas come from official `GET /usages` (`used_ratio` and reset times): 5h from `usages.limit_5h` and monthly total from `usages.limit_month_total` (fallback `usages.limit_month_code`); the 7d weekly window is no longer displayed. Bearer tokens are only ever sent to `api.kimi.com` or `api.kimi.ai` over HTTPS. Non-managed providers hide Kimi quotas.
 - Cost is a **local list-price estimate** from [Moonshot's public API pricing](https://platform.kimi.ai/docs/pricing/chat) (not a subscription charge). Unknown models omit the cost segment rather than guessing.
 
 ## Security model

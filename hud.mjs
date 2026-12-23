@@ -314,7 +314,7 @@ function makeDemoPayload(basePayload) {
   };
   basePayload.demoQuotaWindows = [
     { key: '5h', label: '5h', usedRatio: 0.25, resetAtMs: tNow + 3.6 * 3600_000 },
-    { key: '7d', label: '7d', usedRatio: 0.58, resetAtMs: tNow + 4.2 * 86400_000 },
+    { key: 'month', label: 'month', usedRatio: 0.58, resetAtMs: tNow + 4.2 * 86400_000 },
   ];
   basePayload.demoWire = {
     effort: 'high',

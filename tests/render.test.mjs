@@ -5,7 +5,7 @@ import { renderLines } from '../src/render/index.ts';
 import { buildSingleLine } from '../src/single-line.ts';
 import { stripAnsi, visibleWidth } from '../src/render/ansi.ts';
 
-function makeContext(lang = 'zh-Hans', hudOverride = {}) {
+function makeContext(lang = 'zh-Hans', hudOverride = {}, onlyMonth = false) {
   const now = Date.now();
   const init = {
     stdin: { model: 'K3.2 Flash', cwd: '/data/code/my-project', gitBranch: 'main', contextTokens: 320000, maxContextTokens: 1048576, contextUsage: 0.32, sessionId: 's', version: '2.10.2' },
@@ -39,8 +39,8 @@ function makeContext(lang = 'zh-Hans', hudOverride = {}) {
   };
   const git = { branch: 'main', isDirty: true, ahead: 1, behind: 0 };
   const quotaWindows = [
-    { key: '5h', label: '5h', usedRatio: 0.25, resetAtMs: now + 3600_000 },
-    { key: '7d', label: '7d', usedRatio: 0.6, resetAtMs: now + 86400_000 },
+    ...(onlyMonth ? [] : [{ key: '5h', label: '5h', usedRatio: 0.25, resetAtMs: now + 3600_000 }]),
+    { key: 'month', label: 'month', usedRatio: 0.6, resetAtMs: now + 20 * 86400_000 },
   ];
   return buildRenderContext({
     init,
@@ -62,7 +62,8 @@ test('original claude-hud renderLines produces 1:1 components including RAM, spe
   assert.match(all, /输出: 45\.3 tok\/s/, 'original zh-Hans speed label + tok/s');
   assert.match(all, /上下文/);
   assert.match(all, /5h: 25%/);
-  assert.match(all, /7d: 60%/);
+  assert.match(all, /总量: 60%/);
+  assert.doesNotMatch(all, /7d:/);
   assert.match(all, /内存/);
   assert.match(all, /17 GB \/ 40 GB \(42%\)/);
   assert.match(all, /2 AGENTS\.md/);
@@ -95,6 +96,24 @@ test('single-line merge keeps original segments and never emits newline', () => 
   const wide = buildSingleLine(makeContext('zh-Hans'), 2000, Date.now());
   assert.match(stripAnsi(wide), /输出: 45\.3 tok\/s/);
   assert.match(stripAnsi(wide), /内存/);
+});
+
+test('month-only window renders without double labels across compact and bar modes', () => {
+  for (const [lang, expectedLabel] of [['zh-Hans', '总量'], ['en', 'Total']]) {
+    for (const display of [
+      { usageCompact: true },
+      { usageCompact: false, usageBarEnabled: true },
+      { usageCompact: false, usageBarEnabled: false },
+    ]) {
+      const ctx = makeContext(lang, { display: { sevenDayThreshold: 0, ...display } }, true);
+      const all = renderLines(ctx, null, Date.now()).map((l) => stripAnsi(l).trim()).join('\n');
+      assert.ok(!all.includes('用量 总量'), `unexpected double label in ${lang}: ${all}`);
+      assert.ok(!all.includes('Usage Total'), `unexpected double label in ${lang}: ${all}`);
+      assert.ok(!all.includes('7d:'), `unexpected 7d label: ${all}`);
+      assert.ok(all.includes(`${expectedLabel}: 60%`) || all.includes(`${expectedLabel} `), `missing label/percent: ${all}`);
+      assert.match(all, /60%/);
+    }
+  }
 });
 
 test('non-managed provider hides Kimi subscription usage bars', () => {

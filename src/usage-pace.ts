@@ -5,6 +5,7 @@ export type UsagePace = 'normal' | 'warning' | 'critical';
 
 export const FIVE_HOUR_WINDOW_MS = 5 * 60 * 60 * 1000;
 export const SEVEN_DAY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const MONTH_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Below this much usage a linear projection is noise (3% five minutes in
 // "projects" 180%), so pace stays normal.
@@ -63,7 +64,7 @@ export interface UsagePaces {
   scoped: Array<UsagePace | null>;
   /** Some window is at amber/red pace: show usage despite `usageThreshold`. */
   alert: boolean;
-  /** Show the weekly window: at/above `sevenDayThreshold`, or at amber/red pace. */
+  /** Show the second quota window (monthly total): at/above `sevenDayThreshold`, or at amber/red pace. */
   showSevenDay: boolean;
 }
 
@@ -82,7 +83,7 @@ export function resolveUsagePaces(
     enabled ? getUsagePace(percent, resetAt, windowMs, now) : null;
 
   const fiveHour = paceOf(usage.fiveHour, usage.fiveHourResetAt, FIVE_HOUR_WINDOW_MS);
-  const sevenDay = paceOf(usage.sevenDay, usage.sevenDayResetAt, SEVEN_DAY_WINDOW_MS);
+  const sevenDay = paceOf(usage.sevenDay, usage.sevenDayResetAt, MONTH_WINDOW_MS);
   const scoped = scopedWindows.map((w) => paceOf(w.percent, w.resetAt, SEVEN_DAY_WINDOW_MS));
   const sevenDayThreshold = display?.sevenDayThreshold ?? 80;
 

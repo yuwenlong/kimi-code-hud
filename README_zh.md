@@ -20,7 +20,7 @@
 默认配置开箱展示丰富的完整状态信息（`lineLayout: "expanded"`、`language: "zh-Hans"`、开启各主要组件）：
 
 - 行首簇：`[模型 ◑ 强度]`（如 `[K3.2 Flash ◑ high]`）、项目目录、`git:(分支* ↑ahead ↓behind)`、会话标题、`⏱ 时长`、`费用 $...`、`输出: X.X tok/s`（输出速率）。
-- 用量条：原版 `Context` 进度条与 token 明细阈值逻辑，以及 Kimi 订阅配额（5h / 7d 窗口，支持原版 `usageCompact`、`usageValue: percent|remaining`、`(resets in ...)` 或原版时间格式）。
+- 用量条：原版 `Context` 进度条与 token 明细阈值逻辑，以及 Kimi 订阅配额（5h / 月总量窗口，支持原版 `usageCompact`、`usageValue: percent|remaining`、`(resets in ...)` 或原版时间格式）。
 - **内存**：原版 `内存` / `Approx RAM` 标签 + 进度条 + `已用 GB / 总量 GB (百分比)`（Linux 读 `/proc/meminfo` 的 `MemAvailable` 口径，其他平台用 Node `os` 数据）。
 - 环境计数：`N AGENTS.md`、`N rules/规则`、`N MCPs`、`N hooks/钩子` 以及 MCP 失败告警 `⚠ ...`。
 - 活动：原版工具行（`◐ Edit: auth.ts | ✓ Read ×3`）、`Skills` 行、`MCPs` 行、每个子代理一行的原版 `agentsLine`（`◐ explore: ... (2m 5s)`）、`▸ todo (n/m)` / `✓ 全部完成`。
@@ -29,12 +29,12 @@
 真机嵌入 kimi 底部（220 列宽）示例：
 
 ```text
-[K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ 7d: 2% (5d 9h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
+[K3.2 Flash ◑ high] │ kimi-code-hud git:(main*) │ 输出: 246.5 tok/s │ 上下文 █░░░░░░░░░ 2% │ 5h: 9% (2h 39m) │ 总量: 2% (28d 5h) │ 内存 █░░░░░░░░░ 3.0 GB / 22 GB (13%) │ ✓ TodoList ×3 | ✓ Bash ×1 │ ✓ 全部完成 (2/2)
 ```
 
 ## 多行 HUD 模式（默认）
 
-Kimi Code 原生 `status_line` 物理上只支持单行。为在输入框下方展示真正的多行 HUD（模型与分支、上下文与 5h/7d 配额、内存 RAM、工具活动、子代理计时、待办进度、环境计数等），`kimi-code-hud` 提供 **多行终端包装器**：
+Kimi Code 原生 `status_line` 物理上只支持单行。为在输入框下方展示真正的多行 HUD（模型与分支、上下文与 5h/月总量配额、内存 RAM、工具活动、子代理计时、待办进度、环境计数等），`kimi-code-hud` 提供 **多行终端包装器**：
 
 - **无需安装脚本**：`node-pty` 官方预编译二进制与 `@xterm/headless` 已随插件打包，跨 Linux/macOS/Windows 解压即用。
 - **敲 `kimi` 自动进入**：插件 `SessionStart` 钩子会自动在 shell 配置（`~/.bashrc` / `~/.zshrc` 或 Windows PowerShell profile）中写入带标记的 `kimi` 包装函数。新开终端（或 `source ~/.bashrc`）后直接敲 `kimi` 即进入多行模式。
@@ -143,7 +143,7 @@ node "$NODE_HUD" --preset compact   # 等价于 lineLayout=compact
 ## 成本估算与配额口径说明
 
 - **会话费用 `Cost`**：Kimi 订阅本身不按 token 扣费，此数值为**本地按 Moonshot 开放平台 API 刊例价**（[官方价格页](https://platform.kimi.ai/docs/pricing/chat)：如 `kimi-k3.2-flash` 输入 $0.30 / 输出 $1.20 / 缓存命中 $0.006 每 MTok）乘以会话累计 token 得出的等价估算，仅供参照，非账单扣费；未收录价格的模型不显示费用。
-- **订阅配额**：读取官方 `GET /usages` 的 `used_ratio`（已用比例）与重置时间。默认 `usageValue: 'percent'` 显示已用百分比（满 100% 时触发原版 `Limit reached` 提醒）；设 `usageValue: 'remaining'` 则显示剩余百分比（进度条仍按原版组件规则绘制）。配额 token 只发往 `api.kimi.com` 或 `api.kimi.ai` 官方 HTTPS 域名。
+- **订阅配额**：读取官方 `GET /usages` 的 `used_ratio`（已用比例）与重置时间，来源为 `usages.limit_5h` 与 `usages.limit_month_total`（兜底 `usages.limit_month_code`），已随官方取消周限额移除 7d 展示。默认 `usageValue: 'percent'` 显示已用百分比（满 100% 时触发原版 `Limit reached` 提醒）；设 `usageValue: 'remaining'` 则显示剩余百分比（进度条仍按原版组件规则绘制）。配额 token 只发往 `api.kimi.com` 或 `api.kimi.ai` 官方 HTTPS 域名。
 
 ## 安全模型
 

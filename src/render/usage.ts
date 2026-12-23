@@ -1,7 +1,7 @@
 import type { MessageKey } from '../i18n/types.ts';
 import { t } from '../i18n/index.ts';
 import { isLimitReached } from '../types.ts';
-import { FIVE_HOUR_WINDOW_MS, SEVEN_DAY_WINDOW_MS, resolveUsagePaces, type UsagePace } from '../usage-pace.ts';
+import { FIVE_HOUR_WINDOW_MS, MONTH_WINDOW_MS, SEVEN_DAY_WINDOW_MS, resolveUsagePaces, type UsagePace } from '../usage-pace.ts';
 import type { Frame, Layout } from './frame.ts';
 import { critical, formatQuotaPercent, label, quotaBar, quotaThresholds } from './colors.ts';
 import { barLabel, type LabelAlign } from './labels.ts';
@@ -9,7 +9,7 @@ import { formatResetTime, formatWindowTime, limitTimeFormat, wallClock } from '.
 
 interface UsageWindow {
   label: string;
-  /** Aligned label key for stacked bars (the weekly window). */
+  /** Aligned label key for stacked bars (the second quota slot, monthly total). */
   labelKey?: MessageKey;
   percent: number | null;
   resetAt: Date | null;
@@ -67,7 +67,7 @@ function limitNotice(f: Frame): string {
 /**
  * The usage windows as separator-joined parts. Expanded joins them into one line;
  * compact lays them out with the rest of its line and leaves `Usage` off the
- * limit, weekly-only, and below-threshold parts.
+ * limit, second-window-only, and below-threshold parts.
  */
 export function usageParts(f: Frame, layout: Layout, align: LabelAlign = {}): string[] | null {
   const display = f.config?.display;
@@ -117,11 +117,11 @@ export function usageParts(f: Frame, layout: Layout, align: LabelAlign = {}): st
     forceLabel: !compact && !align.align && (paces.showSevenDay || scoped.length > 0),
   }, align);
   const sevenDay = (): string => formatWindow(f, layout, {
-    label: display?.usageCompact ? '7d' : t('label.weekly'),
+    label: t('label.weekly'),
     labelKey: 'label.weekly',
     percent: usage.sevenDay,
     resetAt: usage.sevenDayResetAt,
-    windowMs: SEVEN_DAY_WINDOW_MS,
+    windowMs: MONTH_WINDOW_MS,
     pace: paces.sevenDay,
     forceLabel: true,
   }, align);
@@ -142,7 +142,7 @@ export function usageParts(f: Frame, layout: Layout, align: LabelAlign = {}): st
 
   if (usage.fiveHour === null) {
     const weekly = sevenDay();
-    return withBalance([compact ? weekly : withLabel(weekly), ...scoped]);
+    return withBalance([weekly, ...scoped]);
   }
 
   const parts = [withLabel(fiveHour())];

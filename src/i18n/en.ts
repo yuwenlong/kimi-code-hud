@@ -4,7 +4,7 @@ export const en: Messages = {
   // Labels
   "label.context": "Context",
   "label.usage": "Usage",
-  "label.weekly": "Weekly",
+  "label.weekly": "Total",
   "label.approxRam": "Approx RAM",
   "label.promptCache": "Cache",
   "label.cacheHitRate": "Cache hit",

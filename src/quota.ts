@@ -40,32 +40,29 @@ function windowFromDetail(key: string, label: string, detail: unknown): QuotaWin
   };
 }
 
-/** Parse Kimi Code /usages response into ordered 5h / 7d quota windows. */
+/** Parse Kimi Code /usages response into ordered 5h / month quota windows. */
 export function parseKimiQuota(probe: unknown, now = Date.now()): QuotaSnapshot | null {
   if (!probe || typeof probe !== 'object') return null;
   const p = probe as { data?: unknown; fetchedAt?: unknown; ageMs?: unknown };
   const data = (p.data && typeof p.data === 'object' ? p.data : null) as Record<string, unknown> | null;
   if (!data) return null;
 
-  const windows: QuotaWindow[] = [];
   const usages = data.usages && typeof data.usages === 'object' ? (data.usages as Record<string, unknown>) : {};
 
-  const fiveH = windowFromUsageEntry('5h', '5h', usages.limit_5h);
-  const sevenD = windowFromUsageEntry('7d', '7d', usages.limit_7d ?? usages.limit_7d_weekly);
+  let fiveH = windowFromUsageEntry('5h', '5h', usages.limit_5h);
+  const month = windowFromUsageEntry('month', 'month', usages.limit_month_total ?? usages.limit_month_code);
 
-  if (Array.isArray(data.limits)) {
+  if (!fiveH && Array.isArray(data.limits)) {
     for (const item of data.limits) {
       const window = (item as { window?: { duration?: number; timeUnit?: string } })?.window;
       const detail = (item as { detail?: unknown })?.detail;
       const mins = window?.duration;
       const isMin = window?.timeUnit === 'TIME_UNIT_MINUTE' || window?.timeUnit === undefined;
-      if (mins === 300 && isMin && !fiveH) {
+      if (mins === 300 && isMin) {
         const w = windowFromDetail('5h', '5h', detail);
-        if (w) windows.push(w);
-      } else if ((mins === 10080 || mins === 10080 * 5) && isMin && !sevenD) {
-        if (mins === 10080) {
-          const w = windowFromDetail('7d', '7d', detail);
-          if (w) windows.push(w);
+        if (w) {
+          fiveH = w;
+          break;
         }
       }
     }
@@ -73,20 +70,7 @@ export function parseKimiQuota(probe: unknown, now = Date.now()): QuotaSnapshot 
 
   const result: QuotaWindow[] = [];
   if (fiveH) result.push(fiveH);
-  else {
-    const found = windows.find((w) => w.key === '5h');
-    if (found) result.push(found);
-  }
-  if (sevenD) result.push(sevenD);
-  else {
-    const found = windows.find((w) => w.key === '7d');
-    if (found) result.push(found);
-  }
-
-  if (!result.length && data.usage && typeof data.usage === 'object') {
-    const top = windowFromDetail('7d', '7d', data.usage);
-    if (top) result.push(top);
-  }
+  if (month) result.push(month);
 
   if (!result.length) return null;
   return {

@@ -9,7 +9,7 @@
 - `tui.toml` 的 `[status_line].command`：宿主以 `sh -c` 启动，stdin 传入 10 字段 JSON（`model, cwd, gitBranch, permissionMode, planMode, contextUsage, contextTokens, maxContextTokens, sessionId, version`）。
 - 宿主只取 stdout **第一行**接管 footer line 1；line 2 由宿主绘制。
 - 宿主截止时间为 **300ms**，每 1s 刷新一次；非零退出或空输出时宿主保留上一帧或回退内置行。
-- 配额接口：`GET <baseUrl>/usages`（Bearer access_token，来自 `~/.kimi-code/credentials/kimi-code.json`），返回 `usages.limit_5h` / `limit_7d`（`used_ratio`, `reset_time`）与 `limits[].detail`。
+- 配额接口：`GET <baseUrl>/usages`（Bearer access_token，来自 `~/.kimi-code/credentials/kimi-code.json`），返回 `usages.limit_5h` / `usages.limit_month_total` / `usages.limit_month_code`（`used_ratio`, `reset_time`）与 `limits[].detail`（仅 5h）；顶层 `usage` 与 `limit_7d` 均为周窗口口径，自 v0.5.0 起不再展示。
 - 会话日志：`$KIMI_CODE_HOME/sessions/<wd>/<sessionDir>/agents/<agentId>/wire.jsonl`（main 为 `agents/main/wire.jsonl`）。
 
 ## 架构
@@ -51,3 +51,24 @@
 - 默认开启圣上本机 claude-hud 的全量开关（内存、输出速率 `输出: X tok/s`、紧凑配额、工具/Skills/MCP/子代理/待办、会话标题/时长、词元汇总、费用估算、压缩计数、环境计数、ahead/behind）。
 - 成本估算使用官方价格页刊例价（K3.2 Flash $0.30/$1.20 等），未收录型号失败关闭不显示费用。
 - 本机真机验证：RAM 条、`输出: 246.5 tok/s`、5h/7d 配额、工具计数、`✓ 全部完成 (2/2)` 在 kimi 2.10.2 底部实时更新。
+
+---
+
+## v0.5.0：去掉 7d 周额度显示，改为月度总使用量显示（2026-12-23 圣上钦定）
+
+背景：Kimi 官方取消老套餐周额度限制；实测 `/usages` 返回 `usages.limit_5h`、`usages.limit_month_total`（月度总用量）、`usages.limit_month_code`（代码月用量），顶层 `usage` 的 resetTime 与 `limit_7d` 一致，属于周窗口，不可作为总量兜底。
+
+### 计划检查项
+- [x] `src/quota.ts`：仅解析 5h（`limit_5h` 优先，`limits` 300 分钟兜底）与月总量（`limit_month_total` 优先、`limit_month_code` 兜底，key 为 `month`）；彻底移除 `limit_7d` / `limit_7d_weekly` / 10080 分钟窗口及顶层 `usage` 兜底；补齐 `QuotaWindow` / `QuotaSnapshot` 类型定义。
+- [x] `src/adapter.ts`：`buildQuotaUsageData` 将 5h 映射到 `fiveHour`，月总量映射到 `sevenDay` 槽位（复用原版渲染结构），修复单窗口兜底把唯一窗口同时复制进 5h 和 7d 的缺陷（无 `?? windows[0]` / 跨窗口复制）。
+- [x] 标签与周期：`label.weekly` 文案改为 `总量`（zh-Hans）/ `總量`（zh-Hant）/ `Total`（en、pt-BR）；`render/usage.ts` 紧凑模式不再硬编码 `'7d'`，统一用 `t('label.weekly')`；月总量窗口的 `windowMs` 与 pace 计算改用 30 天窗口常量（`MONTH_WINDOW_MS`）。
+- [x] `hud.mjs --preview` demo 配额改为 `5h` + `month`；同步更新 `tests/quota-git.test.mjs`、`tests/render.test.mjs` 并补充边界用例（忽略 `limit_7d`、顶层 `usage` 不兜底、`limit_month_code` 兜底、仅月窗口时不误填 5h）。
+- [x] 同步更新 `README.md`、`README_zh.md` 中 5h/7d 说明与示例为 5h / 月总量。
+- [x] 本机验证：`npm test` 全绿、`node hud.mjs --preview`、`node hud.mjs --doctor`、真实本机 `/usages` 数据渲染确认显示 `5h` 与 `总量` 且无 `7d`、端到端单行状态栏输出正常。
+- [x] 独立 `reviewer` 审查通过且问题清零；`package.json` 与 `kimi.plugin.json` 版本均核对一致为 `0.5.0`。
+- [ ] 中文 commit 推送 `main`，用 `gh release create` 发布 `v0.5.0` 并确认远端 CI 通过（发布后回填勾选）。
+
+### 评审记录
+- 本机验证：`npm test` 28/28 通过；`node hud.mjs --preview` 输出 `5h: 25% ... | 总量: 58% ...`；`node hud.mjs --doctor` 权限笼内真实配额渲染为 `5h: 6% (4h 57m) │ 总量: 7% (28d 13h)`；`env -u KIMI_HUD_PTY_CHILD` 模拟宿主标准单行调用端到端 61ms 返回单行（低于宿主 300ms 截止线），显示 `5h: 6% (4h 56m) │ 总量: 7% (28d 13h)`，无任何 `7d:` 残留。
+- 独立审查闭环：首轮 `reviewer` 提出 2 个问题（`kimi.plugin.json` 版本未同步 0.5.0；仅月窗口非紧凑模式出现 `用量 总量` 双标签），交由 `coder` 修复并补双语文档测试后，复审明确结论「通过（问题清单为空）」，无高/中/低遗留问题。
+- 经验教训已补录至 `ai-tasks/lessons.md`（版本号双文件同步、`/usages` 顶层 `usage` 为周口径不可兜底月总量、`KIMI_HUD_PTY_CHILD` 对单行测试的影响）。
