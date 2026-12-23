@@ -66,7 +66,7 @@
 - [x] 同步更新 `README.md`、`README_zh.md` 中 5h/7d 说明与示例为 5h / 月总量。
 - [x] 本机验证：`npm test` 全绿、`node hud.mjs --preview`、`node hud.mjs --doctor`、真实本机 `/usages` 数据渲染确认显示 `5h` 与 `总量` 且无 `7d`、端到端单行状态栏输出正常。
 - [x] 独立 `reviewer` 审查通过且问题清零；`package.json` 与 `kimi.plugin.json` 版本均核对一致为 `0.5.0`。
-- [ ] 中文 commit 推送 `main`，用 `gh release create` 发布 `v0.5.0` 并确认远端 CI 通过（发布后回填勾选）。
+- [x] 中文 commit 推送 `main`，用 `gh release create` 发布 `v0.5.0` 并确认远端 CI 通过。
 
 ### 评审记录
 - 本机验证：`npm test` 28/28 通过；`node hud.mjs --preview` 输出 `5h: 25% ... | 总量: 58% ...`；`node hud.mjs --doctor` 权限笼内真实配额渲染为 `5h: 6% (4h 57m) │ 总量: 7% (28d 13h)`；`env -u KIMI_HUD_PTY_CHILD` 模拟宿主标准单行调用端到端 61ms 返回单行（低于宿主 300ms 截止线），显示 `5h: 6% (4h 56m) │ 总量: 7% (28d 13h)`，无任何 `7d:` 残留。
